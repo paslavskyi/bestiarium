@@ -25,6 +25,9 @@
       "ignores_off": {
         "name": "Ignores off"
       },
+      "home_power_grid_home": {
+        "name": "Relay grid → apartment"
+      },
       "home_power_inverter_home": {
         "name": "Relay inverter → home"
       },
@@ -134,7 +137,7 @@
         "name": "Sensor offset"
       },
       "home_power_grid_power": {
-        "name": "From the grid"
+        "name": "From the grid (− to the grid)"
       },
       "home_power_sun_power": {
         "name": "Sun"

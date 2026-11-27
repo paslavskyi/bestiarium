@@ -21,6 +21,7 @@ EntityId = Callable[[str, str], str]
 
 DEFAULTS = {
     ("select", "mode"): "Звичайний",
+    ("switch", "grid_home"): "on",
     ("switch", "inverter_home"): "on",
     ("switch", "grid_inverter"): "on",
     ("switch", "grid_present"): "on",
@@ -85,8 +86,9 @@ async def test_home_power_knobs_survive_a_restart(
     registry = er.async_get(hass)
     for domain, key in (
         ("select", "mode"),
+        ("switch", "grid_home"),
         ("switch", "grid_inverter"),
-        ("number", "sun_power"),
+        ("number", "grid_power"),
     ):
         unique_id = f"mock_home_power_{key}"
         registry.async_get_or_create(
@@ -95,16 +97,18 @@ async def test_home_power_knobs_survive_a_restart(
     mock_restore_cache_with_extra_data(
         hass,
         [
-            (State("select.mock_home_power_mode", "Автономний"), {}),
+            (State("select.mock_home_power_mode", "Самозабезпечення"), {}),
+            (State("switch.mock_home_power_grid_home", "off"), {}),
             (State("switch.mock_home_power_grid_inverter", "off"), {}),
+            # A feed into the grid (DEV-018)
             (
-                State("number.mock_home_power_sun_power", "1.8"),
+                State("number.mock_home_power_grid_power", "-1000"),
                 {
-                    "native_value": 1.8,
-                    "native_min_value": 0,
-                    "native_max_value": 10,
-                    "native_step": 0.1,
-                    "native_unit_of_measurement": "kW",
+                    "native_value": -1000,
+                    "native_min_value": -10000,
+                    "native_max_value": 10000,
+                    "native_step": 10,
+                    "native_unit_of_measurement": "W",
                 },
             ),
         ],
@@ -114,9 +118,10 @@ async def test_home_power_knobs_survive_a_restart(
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
 
-    assert _state(hass, entity_id, "select", "mode") == "Автономний"
+    assert _state(hass, entity_id, "select", "mode") == "Самозабезпечення"
+    assert _state(hass, entity_id, "switch", "grid_home") == "off"
     assert _state(hass, entity_id, "switch", "grid_inverter") == "off"
-    assert _state(hass, entity_id, "number", "sun_power") == "1.8"
+    assert _state(hass, entity_id, "number", "grid_power") == "-1000"
 
 
 async def test_an_empty_restored_number_keeps_its_default(

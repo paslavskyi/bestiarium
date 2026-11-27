@@ -147,11 +147,11 @@ Per thermometer: `sensor` "Temperature" (`mock_<id>_temperature`), `number`
 "Set Temperature" (`mock_<id>_mock_temperature`, `config`) and `select` "Fault
 profile" (`mock_<id>_reading_profile`, `config`).
 
-Home power (device `mock_home_power`, DEV-014): what the power flow card of
-Bestiarium Mode reads in the owner's home, as knobs (`config`): `select`
-"Mode" (the home's four mode names), `switch` "Relay inverter → home",
-"Relay grid → inverter", "Grid present" (all on), `number` "From the grid"
-(W), "Sun" (kW), "Battery flow" (kW, "+" a discharge), "Battery charge"
+Home power (device `mock_home_power`, DEV-014, DEV-018): what the power flow
+card of Bestiarium Mode reads in the owner's home, as knobs (`config`):
+`select` "Mode" (the home's three mode names), `switch` "Relay grid →
+apartment", "Relay inverter → home", "Relay grid → inverter", "Grid present"
+(all on), `number` "From the grid" (W, "−" a feed into the grid), "Sun" (kW), "Battery flow" (kW, "+" a discharge), "Battery charge"
 (%, 91), "Battery lasts" (h, 7.5); and `sensor` "Battery to full" (h):
 unknown unless the flow charges, else the missing charge of 10 kWh at the
 flow, in half hours. Nothing follows from the relays: the scenarios set
@@ -319,13 +319,14 @@ the script fails if HA did not load them.
    | `grid_no_data` | reset; the grid "No data": after a minute the zones are unavailable (no data) |
    | `mode_after_restart` | reset; "Night"; then the Tuya socket on, as a person would: restart HA, and the mode turns it off again with `mode_applied` `reason: restart` |
    | `unstable_tuya` | reset; the Tuya socket "Unstable" and on |
-   | `power_normal` | DEV-014, criteria 1, 6: reset; "Звичайний", both relays on, 1000 W from the grid, sun 1.8 kW, battery flow 0: the home through the inverter, the battery idle |
-   | `power_powerful` | criterion 2: "Потужний", the inverter relay off: the home from the grid, the inverter in reserve |
-   | `power_solar_charging` | criteria 3, 10: "Потужний + зарядка від сонця", both relays off, sun 1.8, flow −0.6: the battery charges, "до повного" |
-   | `power_autonomous` | criteria 4, 10: "Автономний", the grid relay off, no sun, flow 0.9: the battery gives, "вистачить" |
-   | `power_outage` | criterion 5: "Потужний", no grid: the home on the inverter whatever the relays, "· світла немає" |
-   | `power_outage_sensor_lags` | the review's exception (DEV-014-03, 1): "Автономний", no grid, no sun, flow 0: the battery gives all the same |
-   | `power_no_data` | criterion 7: as `power_normal`, the grid "No data": the home "—", the rest works |
+   | `power_normal` | DEV-018, criteria 1, 2: reset; "Звичайний", the three relays on, −1000 W from the grid, sun 1.8 kW: the home from the grid, "Мережа" "віддає 1 кВт", the dots from the inverter to the grid, "Інвертор" "у резерві" and "віддає" the home's power plus 1 kW |
+   | `power_normal_charging` | DEV-018, criterion 3: "Звичайний", 3000 W from the grid: the dots from the grid to the inverter, "Інвертор" only "у резерві" |
+   | `power_powerful` | DEV-018, criterion 4: "Потужний", the relay grid → inverter off: its wire open, the home from the grid |
+   | `power_solar_charging` | "Самозабезпечення" (the relays grid → apartment and grid → inverter off), sun 1.8, flow −0.6: the home from the inverter, the battery charges, "до повного" |
+   | `power_autonomous` | DEV-018, criterion 5: "Самозабезпечення", no sun, flow 0.9: the home from the inverter, "живить дім", the battery gives, "вистачить" |
+   | `power_outage` | DEV-018, criterion 6: "Звичайний", no grid, the relay grid → apartment still on: the home on the inverter, "Мережа" "немає", "· світла немає" |
+   | `power_outage_sensor_lags` | the review's exception (DEV-014-03, 1): "Самозабезпечення", no grid, no sun, flow 0: the battery gives all the same |
+   | `power_no_data` | DEV-014, criterion 7: as `power_normal`, the grid "No data": the home "—", the inverter's exchange unknown (its wire connected, no flow), the rest works |
 
    The reset brings the home power back to a calm home (the defaults).
    | `universal_auto` | scenario 1 (DEV-011): reset; the heater's room at 18 °C, "Stand heater" in auto to 21 °C: it starts; 2 minutes later the room at 22 °C: it stops |

@@ -746,6 +746,7 @@ def test_hisense_scenarios_drive_only_the_first_hisense() -> None:
 
 POWER_SCENARIOS = {
     "power_normal",
+    "power_normal_charging",
     "power_powerful",
     "power_solar_charging",
     "power_autonomous",
@@ -766,10 +767,11 @@ def _numbers(sequence: list[dict]) -> dict[str, float]:
 
 
 def test_the_power_flow_card_has_its_scenarios() -> None:
-    """DEV-014: one scenario per criterion; the reset brings a calm home back."""
+    """DEV-014, DEV-018: the card's scenarios; the reset brings a calm home back."""
     scripts = scenario_scripts(_Registry())
     assert set(scripts) >= POWER_SCENARIOS
     relays = {
+        "switch.mock_home_power_grid_home",
         "switch.mock_home_power_inverter_home",
         "switch.mock_home_power_grid_inverter",
         "switch.mock_home_power_grid_present",
@@ -779,8 +781,34 @@ def test_the_power_flow_card_has_its_scenarios() -> None:
     assert _numbers(reset)["number.mock_home_power_battery_flow"] == 0
     assert _numbers(reset)["number.mock_home_power_battery_charge"] == 91  # noqa: PLR2004
 
+    # DEV-018: the home on the grid; the inverter gives to it or charges from it
+    exporting = _numbers(scripts["power_normal"]["sequence"])
+    assert exporting["number.mock_home_power_grid_power"] < 0
+    # Well above the stand's home (about 500 W): the rest goes to the inverter
+    charging_from_grid = _numbers(scripts["power_normal_charging"]["sequence"])
+    assert charging_from_grid["number.mock_home_power_grid_power"] > 1500  # noqa: PLR2004
+    for name in ("power_normal", "power_normal_charging"):
+        assert not _targets(scripts[name]["sequence"], "switch.turn_off")
+    powerful = scripts["power_powerful"]["sequence"]
+    assert _targets(powerful, "switch.turn_off") == {
+        "switch.mock_home_power_grid_inverter"
+    }
+    off_the_grid = {
+        "switch.mock_home_power_grid_home",
+        "switch.mock_home_power_grid_inverter",
+    }
+    for name in ("power_autonomous", "power_solar_charging"):
+        sequence = scripts[name]["sequence"]
+        assert _targets(sequence, "switch.turn_off") == off_the_grid
+        assert "switch.mock_home_power_inverter_home" in _targets(
+            sequence, "switch.turn_on"
+        )
+
     outage = scripts["power_outage"]["sequence"]
-    assert "switch.mock_home_power_grid_present" in _targets(outage, "switch.turn_off")
+    # The grid's relay stays on: the ATS goes over by itself (criterion 6)
+    assert _targets(outage, "switch.turn_off") == {
+        "switch.mock_home_power_grid_present"
+    }
     # The review's exception (DEV-014-03, 1): the sensor has not seen it yet
     lags = scripts["power_outage_sensor_lags"]["sequence"]
     assert "switch.mock_home_power_grid_present" in _targets(lags, "switch.turn_off")
@@ -806,6 +834,10 @@ def test_the_stand_dashboard_has_the_power_flow_card() -> None:
     assert card["type"] == "custom:bestiarium-power-flow-card"
     assert card["entities"]["home_power"] == "sensor.mock_grid_power"
     assert card["entities"]["mode"] == "select.mock_home_power_mode"
+    # DEV-018, criterion 8: the grid's relay, switched by its tile
+    relay = "switch.mock_home_power_grid_home"
+    assert card["entities"]["grid_home_relay"] == relay
+    assert relay in [tile.get("entity") for tile in section["cards"]]
     # Every entity the card reads, by the keys of the card's defaults
     model = (
         Path(__file__).parents[2]
