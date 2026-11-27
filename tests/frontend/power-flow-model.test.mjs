@@ -172,12 +172,26 @@ test("both home relays off with the grid there: no home wire, no inverter text",
   assert.equal(m.wires.gridInv.reverse, false);
 });
 
-test("an exchange within the threshold is a connected wire without a flow", () => {
-  for (const gridKw of [1.16, 1.24]) {
-    const m = model({ homeKw: 1.2, gridKw });
-    assert.equal(m.wires.gridInv.status, "idle", gridKw);
-    assert.deepEqual(m.nodes.inv.lines, ["у резерві"]);
+test("the idle inverter's draw and the meters' jitter are no exchange", () => {
+  // The idle inverter takes 40-50 W, the two meters report apart: no flicker
+  for (const exchange of [0.03, 0.05, 0.07, 0.1, -0.1]) {
+    const m = model({ homeKw: 1.2, gridKw: 1.2 + exchange });
+    assert.equal(m.wires.gridInv.status, "idle", exchange);
+    assert.deepEqual(m.nodes.inv.lines, ["у резерві"], exchange);
   }
+  const taking = model({ homeKw: 1.2, gridKw: 1.4 });
+  assert.equal(taking.wires.gridInv.status, "flow");
+  assert.equal(taking.wires.gridInv.reverse, false);
+  assert.deepEqual(taking.nodes.inv.lines, ["у резерві"]);
+  const giving = model({ homeKw: 1.2, gridKw: 1.0 });
+  assert.equal(giving.wires.gridInv.status, "flow");
+  assert.equal(giving.wires.gridInv.reverse, true);
+  assert.deepEqual(giving.nodes.inv.lines, ["у резерві", "віддає 0,2 кВт"]);
+});
+
+test("the grid node keeps the meter's threshold: a feed into the grid is a fact", () => {
+  assert.deepEqual(model({ homeKw: 1.2, gridKw: -0.1 }).nodes.grid.lines, ["віддає 0,1 кВт"]);
+  assert.deepEqual(model({ homeKw: 1.2, gridKw: 0.1 }).nodes.grid.lines, ["0,1 кВт"]);
   for (const gridKw of [0.04, -0.04]) {
     assert.deepEqual(model({ homeKw: 1.2, gridKw }).nodes.grid.lines, ["є"], gridKw);
   }

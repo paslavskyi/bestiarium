@@ -22,6 +22,10 @@ export const DEFAULTS = {
 
 // Below this power (kW) nothing flows
 const THRESHOLD = 0.05;
+// The inverter's exchange with the grid is a difference of two meter reports
+// that come apart, and the idle inverter takes 40-50 W through its relay: below
+// this (kW) the exchange does not flow, so the wire does not flicker
+const EXCHANGE_THRESHOLD = 0.15;
 const DASH = "—";
 
 export const KEYS = {
@@ -68,7 +72,8 @@ const decimal = (value, step) =>
 export const kw = (value) => `${decimal(value, 0.1)} кВт`;
 export const hours = (value) => `≈${decimal(value, 0.5)} год`;
 
-const flows = (kilowatts) => kilowatts !== null && Math.abs(kilowatts) > THRESHOLD;
+const flows = (kilowatts, threshold = THRESHOLD) =>
+  kilowatts !== null && Math.abs(kilowatts) > threshold;
 
 // The faster the more power, as in the mockup; in 0.05 s steps, so small
 // changes of the power do not restart the animation
@@ -94,7 +99,8 @@ export function flowModel(r) {
   else if (r.gridHome === false) homeGridKw = 0;
   // The inverter's exchange with the grid: "+" it takes, "−" it gives the sun
   const exchangeKw = r.gridKw === null || homeGridKw === null ? null : r.gridKw - homeGridKw;
-  const giving = gridToInv && flows(exchangeKw) && exchangeKw < 0;
+  const exchanging = gridToInv && flows(exchangeKw, EXCHANGE_THRESHOLD);
+  const giving = exchanging && exchangeKw < 0;
 
   // The sensor sees a discharge only once the charge falls; with no grid
   // behind the inverter feeding the home, the battery covers what the sun lacks.
@@ -110,7 +116,7 @@ export function flowModel(r) {
   const sunFlows = r.sunKw > THRESHOLD;
 
   const wires = {
-    gridInv: wire(gridToInv ? (flows(exchangeKw) ? "flow" : "idle") : "off", exchangeKw, giving),
+    gridInv: wire(exchanging ? "flow" : gridToInv ? "idle" : "off", exchangeKw, giving),
     gridHome: wire(homeFromGrid ? "flow" : "off", r.homeKw),
     sun: wire(sunFlows ? "flow" : "idle", r.sunKw),
     invHome: wire(homeFromInv ? "flow" : "off", r.homeKw),

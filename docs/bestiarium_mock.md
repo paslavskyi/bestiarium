@@ -328,7 +328,7 @@ the script fails if HA did not load them.
    | `power_outage_sensor_lags` | the review's exception (DEV-014-03, 1): "Самозабезпечення", no grid, no sun, flow 0: the battery gives all the same |
    | `power_no_data` | DEV-014, criterion 7: as `power_normal`, the grid "No data": the home "—", the inverter's exchange unknown (its wire connected, no flow), the rest works |
 
-   The reset brings the home power back to a calm home (the defaults).
+   The reset brings the home power back to a calm home: the defaults, but "From the grid" at 600 W, about what the stand's home draws after the reset, so the inverter is idle.
    | `universal_auto` | scenario 1 (DEV-011): reset; the heater's room at 18 °C, "Stand heater" in auto to 21 °C: it starts; 2 minutes later the room at 22 °C: it stops |
    | `universal_manual` | scenario 1: reset; capacity 0; "Stand heater" in manual ("heat"): it starts all the same; a minute later the cooker pushes the grid into yellow: it goes on; a minute later the room at 22 °C: it stops by itself; then off |
    | `manual_red` | scenario 2: reset; "Stand heater" manual and running; the cooker pushes the grid 300 W into red: the thermostat is off at once, its heater the first to go off, the event `manual_turned_off` (`zone_entered`); the cooker back: the thermostat stays off |

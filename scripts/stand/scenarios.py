@@ -25,6 +25,7 @@ from .layout import (
     AC_RUNNING_W,
     AC_STANDBY_W,
     AC_THERMOSTAT,
+    CALM_HOME_W,
     MODE,
     RED_W,
     SCRIPT_PREFIX,
@@ -336,7 +337,7 @@ def scenario_scripts(reg: Registry) -> dict[str, dict[str, Any]]:
                     for _, thermometer, _ in (*THERMOSTATS, *UNIVERSAL_THERMOSTATS)
                 ),
                 *_ac_reset(reg),
-                *_home_power(reg, HOME_POWER_MODES[0]),
+                *_home_power(reg, HOME_POWER_MODES[0], grid_power=CALM_HOME_W),
                 wait(2),
             ],
         },

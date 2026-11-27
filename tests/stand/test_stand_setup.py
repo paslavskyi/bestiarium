@@ -22,6 +22,7 @@ from custom_components.bestiarium_mock.const import DOMAIN as MOCK
 from scripts.stand.dashboard import _power_flow_section
 from scripts.stand.ha import Registry
 from scripts.stand.layout import (
+    CALM_HOME_W,
     CLIMATE,
     DASHBOARD,
     SCRIPT_PREFIX,
@@ -780,6 +781,8 @@ def test_the_power_flow_card_has_its_scenarios() -> None:
     assert relays <= _targets(reset, "switch.turn_on")
     assert _numbers(reset)["number.mock_home_power_battery_flow"] == 0
     assert _numbers(reset)["number.mock_home_power_battery_charge"] == 91  # noqa: PLR2004
+    # DEV-018-06, 2: the grid feeds the stand's home only, the inverter idle
+    assert _numbers(reset)["number.mock_home_power_grid_power"] == CALM_HOME_W
 
     # DEV-018: the home on the grid; the inverter gives to it or charges from it
     exporting = _numbers(scripts["power_normal"]["sequence"])

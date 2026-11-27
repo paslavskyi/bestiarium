@@ -401,7 +401,7 @@ variables (`--primary-color`, `--card-background-color`,
 
 Powers are read in kW, or in W by their `unit_of_measurement`.
 
-**Flows** (below 0.05 kW nothing flows):
+**Flows** (below 0.05 kW nothing flows; the grid–inverter exchange below 0.15 kW):
 
 - Where the home is fed from (DEV-018): the home's ATS takes the grid
   relay's input first, the inverter's when it has no power. The card shows
@@ -417,11 +417,13 @@ Powers are read in kW, or in W by their `unit_of_measurement`.
 - "Мережа → Дім" carries the home's power. "Мережа → Інвертор" is connected
   when its relay is `on` and the grid is there; it carries the inverter's
   exchange with the grid, `grid − home` while the home is on the grid, all of
-  the grid's power while it is not. Above the threshold the dots run to the
-  inverter (it charges); below minus the threshold they run back to the grid
-  (the inverter gives the sun through its grid input); in between, or with
-  the exchange unknown (no reading, the grid relay unknown), the wire is
-  connected without a flow.
+  the grid's power while it is not. Its own threshold is 0.15 kW: the idle
+  inverter takes 40–50 W through its relay, and the two meter channels
+  report apart, so a lower one made the wire flicker (DEV-018-06, 1). Above
+  it the dots run to the inverter (it charges); below minus it they run back
+  to the grid (the inverter gives the sun through its grid input); in
+  between, or with the exchange unknown (no reading, the grid relay
+  unknown), the wire is connected without a flow.
 - "Мережа" shows the grid's power, "віддає N кВт" when it is negative (a feed
   into the grid), "є" within the threshold, "немає" without the grid.
   "Інвертор" shows "живить дім" while it feeds the home, "у резерві" while
