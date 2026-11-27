@@ -13,9 +13,10 @@ import {
   skeleton,
 } from "../../custom_components/bestiarium_mode/frontend/power-flow-model.js";
 
-// A calm home: both relays on, the grid there, nothing flowing
+// A calm home: the three relays on, the grid there, nothing flowing
 const CALM = {
   mode: "Звичайний",
+  gridHome: true,
   inverterHome: true,
   gridInverter: true,
   gridPresent: true,
@@ -33,6 +34,7 @@ const model = (overrides) => flowModel({ ...CALM, ...overrides });
 // What HA would hold for the calm home, by the default entities
 const CALM_STATES = {
   [DEFAULTS.mode]: { state: "Звичайний", attributes: {} },
+  [DEFAULTS.grid_home_relay]: { state: "on", attributes: {} },
   [DEFAULTS.inverter_home_relay]: { state: "on", attributes: {} },
   [DEFAULTS.grid_inverter_relay]: { state: "on", attributes: {} },
   [DEFAULTS.grid_present]: { state: "on", attributes: {} },
@@ -45,27 +47,159 @@ const CALM_STATES = {
   [DEFAULTS.battery_hours_to_full]: { state: "unknown", attributes: {} },
 };
 
-test("criterion 1: normal mode feeds the home through the inverter", () => {
-  const m = model({ homeKw: 1.2, gridKw: 1.5 });
-  assert.equal(m.wires.invHome.status, "flow");
-  assert.equal(m.wires.gridHome.status, "off");
+// The home's two Shelly Pro EM channels in W, the rest as the calm home
+const metered = (homeW, gridW, overrides = {}) =>
+  flowModel(
+    readings(
+      {
+        ...CALM_STATES,
+        [DEFAULTS.home_power]: { state: String(homeW), attributes: { unit_of_measurement: "W" } },
+        [DEFAULTS.grid_power]: { state: String(gridW), attributes: { unit_of_measurement: "W" } },
+        ...overrides,
+      },
+      DEFAULTS,
+    ),
+  );
+
+const off = { state: "off", attributes: {} };
+
+test("DEV-018 criterion 1: the home on the grid, the inverter gives the sun to the grid", () => {
+  const m = metered(2700, 1300);
+  assert.equal(m.wires.gridHome.status, "flow");
+  assert.equal(m.wires.invHome.status, "off");
   assert.equal(m.wires.gridInv.status, "flow");
-  assert.equal(model({ homeKw: 1.2, gridKw: 0 }).wires.gridInv.status, "idle");
-  assert.deepEqual(m.nodes.inv.lines, ["живить дім"]);
+  assert.equal(m.wires.gridInv.reverse, true);
+  assert.deepEqual(m.nodes.inv.lines, ["у резерві", "віддає 1,4 кВт"]);
+  assert.deepEqual(m.nodes.grid.lines, ["1,3 кВт"]);
   assert.equal(m.title, "Звичайний");
 });
 
-test("criterion 2: powerful mode feeds the home from the grid", () => {
-  const m = model({ mode: "Потужний", inverterHome: false, homeKw: 1.2, gridKw: 1.2 });
+test("DEV-018 criterion 2: a negative grid reading is a feed into the grid", () => {
+  const m = metered(1100, -200);
+  assert.deepEqual(m.nodes.grid.lines, ["віддає 0,2 кВт"]);
+  assert.deepEqual(m.nodes.inv.lines, ["у резерві", "віддає 1,3 кВт"]);
+  assert.equal(m.wires.gridInv.status, "flow");
+  assert.equal(m.wires.gridInv.reverse, true);
+});
+
+test("DEV-018 criterion 3: the grid beyond the home charges through the inverter", () => {
+  const m = metered(1400, 4600);
+  assert.equal(m.wires.gridInv.status, "flow");
+  assert.equal(m.wires.gridInv.reverse, false);
+  assert.equal(m.wires.gridInv.speed, model({ gridHome: false, gridKw: 3.2 }).wires.gridInv.speed);
+  assert.equal(m.wires.gridHome.status, "flow");
+  assert.deepEqual(m.nodes.inv.lines, ["у резерві"]);
+  assert.deepEqual(m.nodes.grid.lines, ["4,6 кВт"]);
+});
+
+test("DEV-018 criterion 4: powerful cuts the inverter off the grid, the home on the grid", () => {
+  // The grid below the home: no feed shown, the inverter is off the grid
+  const m = model({ mode: "Потужний", gridInverter: false, homeKw: 2.7, gridKw: 1.3 });
+  assert.equal(m.wires.gridInv.status, "off");
   assert.equal(m.wires.gridHome.status, "flow");
   assert.equal(m.wires.invHome.status, "off");
-  assert.notEqual(m.wires.gridInv.status, "off");
   assert.deepEqual(m.nodes.inv.lines, ["у резерві"]);
+});
+
+test("DEV-018 criterion 5: self-sufficiency feeds the home from the inverter", () => {
+  const m = model({
+    mode: "Самозабезпечення",
+    gridHome: false,
+    gridInverter: false,
+    homeKw: 1.2,
+    gridKw: 0,
+  });
+  assert.equal(m.wires.invHome.status, "flow");
+  assert.equal(m.wires.gridHome.status, "off");
+  assert.equal(m.wires.gridInv.status, "off");
+  assert.deepEqual(m.nodes.inv.lines, ["живить дім"]);
+  // No grid behind the inverter: the battery covers the home (DEV-014-03, 1)
+  assert.equal(m.wires.invBat.status, "flow");
+  assert.equal(m.wires.invBat.reverse, true);
+});
+
+test("DEV-018 criterion 6: without the grid the home is on the inverter, its relay on or unknown", () => {
+  for (const gridHome of ["on", "unavailable"]) {
+    const m = metered(1200, 0, {
+      [DEFAULTS.grid_present]: off,
+      [DEFAULTS.grid_home_relay]: { state: gridHome, attributes: {} },
+    });
+    assert.equal(m.wires.invHome.status, "flow", gridHome);
+    assert.equal(m.wires.gridHome.status, "off", gridHome);
+    assert.equal(m.wires.gridInv.status, "off", gridHome);
+    assert.deepEqual(m.nodes.grid, { lines: ["немає"], dim: true });
+    assert.deepEqual(m.nodes.inv.lines, ["живить дім"]);
+  }
+});
+
+test("DEV-018 criterion 7: an unknown grid relay tells nothing of the home's source", () => {
+  const { [DEFAULTS.grid_home_relay]: _, ...missing } = CALM_STATES;
+  for (const states of [
+    { ...CALM_STATES, [DEFAULTS.grid_home_relay]: { state: "unavailable", attributes: {} } },
+    { ...CALM_STATES, [DEFAULTS.grid_home_relay]: { state: "unknown", attributes: {} } },
+    missing,
+  ]) {
+    // The inverter's relay on does not stand in for it
+    const m = flowModel(readings(states, DEFAULTS));
+    assert.equal(m.wires.gridHome.status, "off");
+    assert.equal(m.wires.invHome.status, "off");
+    assert.deepEqual(m.nodes.inv.lines, ["—"]);
+    // The inverter on the grid by its own relay, its exchange unknown
+    assert.equal(m.wires.gridInv.status, "idle");
+    assert.deepEqual(m.nodes.grid.lines, ["1,5 кВт"]);
+  }
+});
+
+test("DEV-018 criterion 8: the grid relay switches the home between the grid and the inverter", () => {
+  const cut = metered(500, 0, {
+    [DEFAULTS.grid_home_relay]: off,
+    [DEFAULTS.grid_inverter_relay]: off,
+  });
+  assert.equal(cut.wires.invHome.status, "flow");
+  assert.equal(cut.wires.gridHome.status, "off");
+  const back = metered(500, 500);
+  assert.equal(back.wires.gridHome.status, "flow");
+  assert.equal(back.wires.invHome.status, "off");
+});
+
+test("both home relays off with the grid there: no home wire, no inverter text", () => {
+  const m = model({ gridHome: false, inverterHome: false, homeKw: 0, gridKw: 1.5 });
+  assert.equal(m.wires.gridHome.status, "off");
+  assert.equal(m.wires.invHome.status, "off");
+  assert.deepEqual(m.nodes.inv.lines, ["—"]);
+  // The home takes nothing from the grid: all of it goes to the inverter
+  assert.equal(m.wires.gridInv.status, "flow");
+  assert.equal(m.wires.gridInv.reverse, false);
+});
+
+test("an exchange within the threshold is a connected wire without a flow", () => {
+  for (const gridKw of [1.16, 1.24]) {
+    const m = model({ homeKw: 1.2, gridKw });
+    assert.equal(m.wires.gridInv.status, "idle", gridKw);
+    assert.deepEqual(m.nodes.inv.lines, ["у резерві"]);
+  }
+  for (const gridKw of [0.04, -0.04]) {
+    assert.deepEqual(model({ homeKw: 1.2, gridKw }).nodes.grid.lines, ["є"], gridKw);
+  }
+});
+
+test("an unknown home on the grid leaves the exchange unknown", () => {
+  const m = model({ homeKw: null, gridKw: -0.5 });
+  assert.equal(m.wires.gridInv.status, "idle");
+  assert.deepEqual(m.nodes.inv.lines, ["у резерві"]);
+  assert.deepEqual(m.nodes.grid.lines, ["віддає 0,5 кВт"]);
+});
+
+test("the grid relay is a default the card can override", () => {
+  assert.equal(DEFAULTS.grid_home_relay, "switch.rele_misto_kvartira");
+  const entities = { ...DEFAULTS, grid_home_relay: "switch.other_relay" };
+  const states = { ...CALM_STATES, "switch.other_relay": off };
+  assert.equal(readings(states, entities).gridHome, false);
+  assert.equal(readings(CALM_STATES, DEFAULTS).gridHome, true);
 });
 
 test("criterion 3: powerful with solar charging", () => {
   const m = model({
-    inverterHome: false,
     gridInverter: false,
     homeKw: 1.2,
     gridKw: 1.2,
@@ -81,8 +215,9 @@ test("criterion 3: powerful with solar charging", () => {
   assert.deepEqual(m.nodes.bat.lines, ["91 % · заряд", "до повного ≈1,5 год"]);
 });
 
-test("criterion 4: autonomous without sun discharges the battery into the home", () => {
+test("criterion 4: self-sufficiency without sun discharges the battery into the home", () => {
   const m = model({
+    gridHome: false,
     gridInverter: false,
     homeKw: 0.9,
     batteryKw: 0.9,
@@ -95,30 +230,37 @@ test("criterion 4: autonomous without sun discharges the battery into the home",
 });
 
 test("criterion 4: without a grid behind the inverter the battery discharges before its sensor sees it", () => {
-  const autonomous = model({ gridInverter: false, homeKw: 1.2 });
-  assert.equal(autonomous.wires.invBat.status, "flow");
-  assert.equal(autonomous.wires.invBat.reverse, true);
-  assert.equal(autonomous.nodes.bat.lines[0], "91 % · віддає");
-  // The grid behind the inverter may cover the home
+  const selfSufficient = model({ gridHome: false, gridInverter: false, homeKw: 1.2 });
+  assert.equal(selfSufficient.wires.invBat.status, "flow");
+  assert.equal(selfSufficient.wires.invBat.reverse, true);
+  assert.equal(selfSufficient.nodes.bat.lines[0], "91 % · віддає");
+  // The home on the grid, or the grid behind the inverter: no exception
   assert.equal(model({ homeKw: 1.2 }).wires.invBat.status, "idle");
-  for (const [inverterHome, gridInverter] of [
-    [true, true],
-    [false, true],
-    [false, false],
-  ]) {
-    const outage = model({ gridPresent: false, inverterHome, gridInverter, homeKw: 1.2 });
-    assert.equal(outage.wires.invBat.status, "flow");
-    assert.equal(outage.wires.invBat.reverse, true);
+  assert.equal(model({ gridInverter: false, homeKw: 1.2 }).wires.invBat.status, "idle");
+  assert.equal(model({ gridHome: false, homeKw: 1.2 }).wires.invBat.status, "idle");
+  for (const gridHome of [true, false, null]) {
+    for (const gridInverter of [true, false]) {
+      const outage = model({ gridPresent: false, gridHome, gridInverter, homeKw: 1.2 });
+      assert.equal(outage.wires.invBat.status, "flow");
+      assert.equal(outage.wires.invBat.reverse, true);
+    }
   }
   // A charge only from the sensor: the sun's surplus may meet a full battery
   assert.equal(
-    model({ gridInverter: false, homeKw: 1.2, sunKw: 1.8 }).wires.invBat.status,
+    model({ gridHome: false, gridInverter: false, homeKw: 1.2, sunKw: 1.8 }).wires.invBat.status,
     "idle",
   );
 });
 
 test("the battery exception never overrides a charge the sensor sees", () => {
-  const m = model({ gridInverter: false, homeKw: 1.0, sunKw: 1.05, batteryKw: -0.4, hoursToFull: 2 });
+  const m = model({
+    gridHome: false,
+    gridInverter: false,
+    homeKw: 1.0,
+    sunKw: 1.05,
+    batteryKw: -0.4,
+    hoursToFull: 2,
+  });
   assert.equal(m.wires.invBat.status, "flow");
   assert.equal(m.wires.invBat.reverse, false);
   assert.equal(m.wires.invBat.speed, model({ batteryKw: -0.4 }).wires.invBat.speed);
@@ -137,7 +279,8 @@ test("without the grid an unknown sun counts as none: the battery gives", () => 
   // No light, often no internet: the cloud's sun and battery flow go unavailable
   const states = {
     ...CALM_STATES,
-    [DEFAULTS.mode]: { state: "Автономний", attributes: {} },
+    [DEFAULTS.mode]: { state: "Самозабезпечення", attributes: {} },
+    [DEFAULTS.grid_home_relay]: { state: "off", attributes: {} },
     [DEFAULTS.grid_inverter_relay]: { state: "off", attributes: {} },
     [DEFAULTS.grid_present]: { state: "off", attributes: {} },
     [DEFAULTS.sun_power]: { state: "unavailable", attributes: {} },
@@ -147,11 +290,12 @@ test("without the grid an unknown sun counts as none: the battery gives", () => 
   assert.equal(m.wires.invBat.status, "flow");
   assert.equal(m.wires.invBat.reverse, true);
   assert.equal(m.nodes.bat.lines[0], "91 % · віддає");
-  // The grid behind the inverter may cover the home
+  // The grid back and the home on it: no exception
   const backed = flowModel(
     readings(
       {
         ...states,
+        [DEFAULTS.grid_home_relay]: { state: "on", attributes: {} },
         [DEFAULTS.grid_inverter_relay]: { state: "on", attributes: {} },
         [DEFAULTS.grid_present]: { state: "on", attributes: {} },
       },
@@ -209,7 +353,7 @@ test("criterion 9: numbers use a decimal comma", () => {
 
 test("criterion 10: no estimate without a flow or with an unknown estimate", () => {
   assert.deepEqual(
-    model({ gridInverter: false, homeKw: 0.9, batteryKw: 0.9 }).nodes.bat.lines,
+    model({ gridHome: false, gridInverter: false, homeKw: 0.9, batteryKw: 0.9 }).nodes.bat.lines,
     ["91 % · віддає"],
   );
   assert.deepEqual(model({ hoursLeft: 7.5, hoursToFull: 1.5 }).nodes.bat.lines, ["91 %"]);
@@ -221,19 +365,26 @@ test("watts are converted by their unit", () => {
   assert.equal(r.homeKw, 1.2);
   assert.equal(r.sunKw, 1.8);
   assert.equal(r.inverterHome, true);
+  assert.equal(r.gridHome, true);
   assert.equal(r.charge, 91);
 });
 
-test("unknown relay leaves its wires open", () => {
-  const m = model({ inverterHome: null, homeKw: 1.2 });
-  assert.equal(m.wires.gridHome.status, "off");
+test("an unknown inverter relay with the home on the grid keeps the inverter in reserve", () => {
+  const m = model({ inverterHome: null, homeKw: 1.2, gridKw: 1.2 });
+  assert.equal(m.wires.gridHome.status, "flow");
   assert.equal(m.wires.invHome.status, "off");
-  assert.deepEqual(m.nodes.inv.lines, ["—"]);
+  assert.deepEqual(m.nodes.inv.lines, ["у резерві"]);
+  // Off the grid's relay with the inverter's unknown: nothing is claimed
+  const unknown = model({ gridHome: false, inverterHome: null, homeKw: 1.2 });
+  assert.equal(unknown.wires.gridHome.status, "off");
+  assert.equal(unknown.wires.invHome.status, "off");
+  assert.deepEqual(unknown.nodes.inv.lines, ["—"]);
 });
 
 test("unknown grid presence trusts the relays", () => {
   const m = model({ gridPresent: null, homeKw: 1.2, gridKw: 1.5 });
-  assert.equal(m.wires.invHome.status, "flow");
+  assert.equal(m.wires.gridHome.status, "flow");
+  assert.equal(m.wires.invHome.status, "off");
   assert.equal(m.wires.gridInv.status, "flow");
   assert.deepEqual(m.nodes.grid, { lines: ["—"], dim: false });
   assert.equal(m.title, "Звичайний");

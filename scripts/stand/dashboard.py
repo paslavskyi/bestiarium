@@ -47,6 +47,7 @@ def _power_flow_section(reg: Registry) -> dict[str, Any]:
     home = "mock_home_power"
     entities = {
         "mode": reg.mock("select", f"{home}_mode"),
+        "grid_home_relay": reg.mock("switch", f"{home}_grid_home"),
         "inverter_home_relay": reg.mock("switch", f"{home}_inverter_home"),
         "grid_inverter_relay": reg.mock("switch", f"{home}_grid_inverter"),
         "grid_present": reg.mock("switch", f"{home}_grid_present"),

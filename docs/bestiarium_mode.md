@@ -387,7 +387,8 @@ variables (`--primary-color`, `--card-background-color`,
 | Key | Default | Note |
 |---|---|---|
 | `mode` | `sensor.zhyvlennia_rezhym` | its state is the mode's name |
-| `inverter_home_relay` | `switch.rele_invertor_dim` | `on`: the home from the inverter |
+| `grid_home_relay` | `switch.rele_misto_kvartira` | the preferred input of the home's ATS; `on` with the grid there: the home from the grid |
+| `inverter_home_relay` | `switch.rele_invertor_dim` | the backup input of the ATS (always `on`); with the grid relay `off`: the home from the inverter |
 | `grid_inverter_relay` | `switch.serverna_rele_invertor` | `on`: the grid into the inverter |
 | `grid_present` | `binary_sensor.zhyvlennia_merezha_ye` | `off`: no grid, the home on the inverter whatever the relays |
 | `home_power` | `sensor.grid_main_load_em0_power` | what the home draws |
@@ -402,12 +403,30 @@ Powers are read in kW, or in W by their `unit_of_measurement`.
 
 **Flows** (below 0.05 kW nothing flows):
 
-- The home is fed from the inverter when its relay is `on` or there is no
-  grid; from the grid when the relay is `off` and the grid is there; an
-  unknown relay shows both home wires open and "—" under the inverter.
-- "Мережа → Дім" carries the home's power; "Мережа → Інвертор" (connected
-  when its relay is `on` and the grid is there) all of the grid's power while
-  the home is on the inverter, else `max(grid − home, 0)`.
+- Where the home is fed from (DEV-018): the home's ATS takes the grid
+  relay's input first, the inverter's when it has no power. The card shows
+  where the home **should** be fed from by the relays; HA does not see the
+  ATS, so a short switch-over of the ATS is not shown.
+  - From the grid: the grid relay `on` and the grid there (an unknown grid
+    presence trusts the relay).
+  - From the inverter: no grid, whatever the relays show (the ATS is on the
+    inverter then), or the grid relay `off` and the inverter relay `on`.
+  - Otherwise (the grid relay unknown with the grid there, or both relays
+    `off`) the card claims nothing: both home wires open and "—" under the
+    inverter. The inverter relay never stands in for an unknown grid relay.
+- "Мережа → Дім" carries the home's power. "Мережа → Інвертор" is connected
+  when its relay is `on` and the grid is there; it carries the inverter's
+  exchange with the grid, `grid − home` while the home is on the grid, all of
+  the grid's power while it is not. Above the threshold the dots run to the
+  inverter (it charges); below minus the threshold they run back to the grid
+  (the inverter gives the sun through its grid input); in between, or with
+  the exchange unknown (no reading, the grid relay unknown), the wire is
+  connected without a flow.
+- "Мережа" shows the grid's power, "віддає N кВт" when it is negative (a feed
+  into the grid), "є" within the threshold, "немає" without the grid.
+  "Інвертор" shows "живить дім" while it feeds the home, "у резерві" while
+  the home is on the grid, with a second line "віддає N кВт" while it gives
+  to the grid.
 - "Сонце → Інвертор" flows above the threshold.
 - The battery follows its flow sensor, which sees a flow only once the
   charge changes. One exception: the inverter feeding the home with no grid
