@@ -18,24 +18,18 @@ DOMAIN_BESTIARIUM_MODE = "bestiarium_mode"
 DOMAIN_BESTIARIUM_DEVICES = "bestiarium_devices"
 
 # Subentry types
-SUBENTRY_TYPE_SWITCH = "switch"
-SUBENTRY_TYPE_THERMOSTAT = "thermostat"
 # Any switch, read by its power sensor if it has one; auto, off and manual
 SUBENTRY_TYPE_UNIVERSAL = "universal_thermostat"
 # Any climate of an air conditioner, read by its power sensor (DEV-013)
 SUBENTRY_TYPE_AC = "ac_thermostat"
-THERMOSTAT_TYPES = (SUBENTRY_TYPE_THERMOSTAT, SUBENTRY_TYPE_UNIVERSAL, SUBENTRY_TYPE_AC)
+THERMOSTAT_TYPES = (SUBENTRY_TYPE_UNIVERSAL, SUBENTRY_TYPE_AC)
 
 # Config keys — entry-level
 CONF_CAPACITY = "capacity"
 CONF_MIN_WORKING_TIME = "min_working_time"
 CONF_RECOVERY_TIMEOUT = "recovery_timeout"
 
-# Config keys — switch subentry
-CONF_SWITCH_NAME = "name"
-CONF_HEATING_ACTION = "heating_action"
-CONF_COOLING_ACTION = "cooling_action"
-CONF_OFF_ACTION = "off_action"
+# Config keys — the power sensor of a thermostat's switch
 CONF_POWER_ENTITY = "power_entity"
 CONF_MIN_POWER = "min_power"
 CONF_POWER_HYSTERESIS = "power_hysteresis_percent"
@@ -157,10 +151,7 @@ DEVICES_EXPECTED_POWER_UNIQUE_ID = "{entry_id}_expected_power"
 DEVICES_ESTIMATE_SOURCE = "estimate_source"
 DEVICES_LARGE_DEFAULT = "large_device_default"
 LARGE_HEATER_POWER_W = 2000
-ISSUE_SWITCH_SHARED = "switch_shared"
 ISSUE_SWITCH_IS_DEVICE = "switch_is_device"
-ISSUE_INVALID_ACTION = "invalid_action"
-ISSUE_SWITCH_NOW_HEATS = "switch_now_heats"
 ISSUE_SOCKET_GONE = "socket_gone"
 
 
@@ -169,8 +160,7 @@ class SwitchOutOfControlData(TypedDict):
 
     thermostat: str | None
     switch_entity_id: str
-    # What the switch's power sensor reads (its virtual switch's or the
-    # universal thermostat's); None without one
+    # What the thermostat's power sensor reads; None without one
     power: float | None
     attempts: int
 

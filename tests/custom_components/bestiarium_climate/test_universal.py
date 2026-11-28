@@ -1,4 +1,4 @@
-"""The universal thermostat: any switch, auto balanced with the old thermostats."""
+"""The universal thermostat: any switch, auto balanced, manual or off."""
 
 # ruff: noqa: S101
 
@@ -30,7 +30,6 @@ __all__ = ["floors"]
 
 pytestmark = pytest.mark.usefixtures("enable_custom_integrations")
 
-UNIVERSAL = frozenset({"floor_1"})
 POWER = {"floor_1": "sensor.floor_1_power"}
 
 
@@ -48,7 +47,7 @@ def _payloads(hass: HomeAssistant, event_type: str) -> list[dict[str, Any]]:
 
 async def test_universal_auto_heats_and_stops(floors: Floors) -> None:
     """Auto: on below the target, off once the room is warm."""
-    await floors.setup(universal=UNIVERSAL)
+    await floors.setup()
     assert "floor_1" in floors.on()
     await _temperatures(floors, floor_1="22")
     await floors.tick(MINUTE)
@@ -56,26 +55,26 @@ async def test_universal_auto_heats_and_stops(floors: Floors) -> None:
 
 
 async def test_universal_modes(hass: HomeAssistant, floors: Floors) -> None:
-    """Auto, the manual mode of its heating, off; the old one keeps heat and off."""
-    await floors.setup(universal=UNIVERSAL)
+    """Auto, the manual mode of its heating, off."""
+    await floors.setup()
     universal = hass.states.get(floors.climate("floor_1"))
     assert universal.state == "auto"
     assert universal.attributes["hvac_modes"] == ["auto", "heat", "off"]
-    old = hass.states.get(floors.climate("floor_2"))
-    assert old.attributes["hvac_modes"] == ["heat", "off"]
 
 
 async def test_universal_device_model(hass: HomeAssistant, floors: Floors) -> None:
     """The universal thermostat's device says what it is."""
-    await floors.setup(universal=UNIVERSAL)
+    await floors.setup()
     entity = er.async_get(hass).async_get(floors.climate("floor_1"))
     device = dr.async_get(hass).async_get(entity.device_id)
     assert device.model == "Universal Thermostat"
 
 
-async def test_old_and_universal_share_the_capacity(floors: Floors) -> None:
-    """Capacity 2 taken by the old ones: the universal waits, the rotation brings it in."""
-    await floors.setup(universal=UNIVERSAL)
+async def test_a_waiting_universal_is_brought_in_by_the_rotation(
+    floors: Floors,
+) -> None:
+    """Capacity 2 taken by the others: floor 1 waits, the rotation brings it in."""
+    await floors.setup()
     await _temperatures(floors, floor_1="22")
     await floors.tick(6 * MINUTE)
     assert floors.on() == {"floor_2", "floor_3"}
@@ -88,8 +87,8 @@ async def test_old_and_universal_share_the_capacity(floors: Floors) -> None:
 
 
 async def test_universal_off_frees_its_place(floors: Floors) -> None:
-    """Off: its switch goes off and its place goes to an old one."""
-    await floors.setup(capacity=1, universal=UNIVERSAL)
+    """Off: its switch goes off and its place goes to another."""
+    await floors.setup(capacity=1)
     await _temperatures(floors, floor_2="22", floor_3="22")
     await floors.tick(6 * MINUTE)
     assert floors.on() == {"floor_1"}
@@ -129,7 +128,7 @@ async def test_universal_power_device_counts_for_no_power(
             "power_sensor_entity_id": "sensor.floor_1_power",
         },
     ).add_to_hass(hass)
-    await floors.setup(universal=UNIVERSAL, power=POWER)
+    await floors.setup(power=POWER)
     await floors.tick(2 * MINUTE)
     assert floors.state("floor_1") == "no_power"
     assert "floor_1" not in floors.on()
@@ -140,34 +139,10 @@ async def test_universal_power_device_counts_for_no_power(
 
 async def test_universal_restores_auto(hass: HomeAssistant, floors: Floors) -> None:
     """After a reload the universal thermostat is in auto again."""
-    await floors.setup(universal=UNIVERSAL)
+    await floors.setup()
     await hass.config_entries.async_reload(floors.entry.entry_id)
     await hass.async_block_till_done()
     assert hass.states.get(floors.climate("floor_1")).state == "auto"
-
-
-async def test_device_relay_repair_offers_no_virtual_switch(
-    hass: HomeAssistant, floors: Floors
-) -> None:
-    """A universal on a device relay: the fix offers no virtual switch of Climate."""
-    MockConfigEntry(
-        domain="bestiarium_devices",
-        title="Floor 1",
-        data={"switch_entity_id": "switch.floor_1"},
-        disabled_by=ConfigEntryDisabler.USER,
-    ).add_to_hass(hass)
-    er.async_get(hass).async_get_or_create(
-        "switch", DOMAIN, "virtual", suggested_object_id="virtual_one"
-    )
-    await floors.setup(universal=UNIVERSAL)
-    issue = ir.async_get(hass).async_get_issue(DOMAIN, "switch_is_device_floor_1")
-    assert issue is not None
-    flow = ThermostatSwitchRepairFlow(issue.data)
-    flow.hass = hass
-    result = await flow.async_step_init()
-    field = next(k for k in result["data_schema"].schema if k.schema == "target_switch")
-    selector = result["data_schema"].schema[field]
-    assert selector.config["exclude_entities"] == ["switch.virtual_one"]
 
 
 def _control(floors: Floors, floor: str) -> ThermostatControl:
@@ -205,7 +180,7 @@ async def _running(floors: Floors) -> None:
     """Floor 1 universal, read by its power: running at 1500 W."""
     floors.hass.states.async_set("sensor.floor_1_power", "0")
     _power_follows_the_switch(floors)
-    await floors.setup(capacity=3, universal=UNIVERSAL, power=POWER)
+    await floors.setup(capacity=3, power=POWER)
     assert ("turn_on", "floor_1") in floors.calls
     await _power(floors, "1500")
     assert _reading(floors, "floor_1") is Reading.ON
@@ -214,7 +189,7 @@ async def _running(floors: Floors) -> None:
 async def test_reading_follows_power_not_the_switch(floors: Floors) -> None:
     """Its switch shows on at once, but it runs only once the power shows it."""
     floors.hass.states.async_set("sensor.floor_1_power", "0")
-    await floors.setup(capacity=3, universal=UNIVERSAL, power=POWER)
+    await floors.setup(capacity=3, power=POWER)
     assert floors.hass.states.get("switch.floor_1").state == STATE_ON
     assert _reading(floors, "floor_1") is Reading.STARTING
     await _power(floors, "1500", after=5)

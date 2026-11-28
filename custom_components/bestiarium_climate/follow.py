@@ -1,12 +1,11 @@
 """
-Follow a renamed entity of the entry's thermostats and virtual switches.
+Follow a renamed entity of the entry's thermostats.
 
-A subentry keeps the entity_ids of a thermostat's switch and temperature
-sensor, and of a virtual switch's power sensor and socket. A rename in HA
-writes the new one into the subentry, and the entry reloads (its
-configuration changed), as Bestiarium Devices does with its relay and power
-sensor. A sequence of a virtual switch running then is cut short; the next
-cycle sends what is wanted again (the owner, DEV-008 stage C).
+A subentry keeps the entity_ids of a thermostat's switch or air conditioner,
+temperature sensor, power sensor and socket. A rename in HA writes the new
+one into the subentry, and the entry reloads (its configuration changed), as
+Bestiarium Devices does with its relay and power sensor; the next cycle
+sends what is wanted again (the owner, DEV-008 stage C).
 """
 
 from __future__ import annotations

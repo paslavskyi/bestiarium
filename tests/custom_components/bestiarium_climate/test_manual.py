@@ -22,12 +22,10 @@ __all__ = ["floors"]
 
 pytestmark = pytest.mark.usefixtures("enable_custom_integrations")
 
-UNIVERSAL = frozenset({"floor_1"})
-
 
 async def _manual(floors: Floors, **setup: object) -> None:
     """Floor 1 universal in manual (heat), idle at 22 °C; the others heat."""
-    await floors.setup(universal=UNIVERSAL, **setup)
+    await floors.setup(**setup)
     await _temperatures(floors, floor_1="22")
     await floors.tick(MINUTE)
     await _hvac(floors, "floor_1", "heat")
@@ -57,7 +55,7 @@ async def test_manual_heats_by_temperature_alone(floors: Floors) -> None:
 
 
 async def test_manual_holds_no_place(floors: Floors) -> None:
-    """Capacity 1 taken by an old one: the manual one heats as well."""
+    """Capacity 1 taken by another: the manual one heats as well."""
     await _manual(floors, capacity=1)
     assert len(floors.on()) == 1
     await _manual_heats(floors)
@@ -100,7 +98,7 @@ async def test_manual_never_unresponsive(floors: Floors) -> None:
 
 async def test_manual_respects_the_minimum_cycle(floors: Floors) -> None:
     """With a minimum cycle of 10 minutes the switch changes no sooner."""
-    await floors.setup(universal=UNIVERSAL)
+    await floors.setup()
     subentry = floors.entry.subentries["floor_1"]
     floors.hass.config_entries.async_update_subentry(
         floors.entry,
@@ -164,7 +162,7 @@ def _mode(floors: Floors, floor: str) -> str:
 
 
 async def _manual_running_in_green(floors: Floors) -> list[dict[str, Any]]:
-    """Floor 1 manual and running, the old ones heating, the zone green."""
+    """Floor 1 manual and running, the others heating, the zone green."""
     events = _manual_events(floors)
     await _manual(floors, capacity=2, zones=True)
     await _manual_heats(floors)
@@ -216,7 +214,7 @@ async def test_manual_stays_off_after_red(floors: Floors) -> None:
 async def test_manual_turned_on_in_red_goes_off_at_once(floors: Floors) -> None:
     """Heat set in red: off at once, no "on" sent, the event says so."""
     events = _manual_events(floors)
-    await floors.setup(universal=UNIVERSAL, zones=True)
+    await floors.setup(zones=True)
     await _hvac(floors, "floor_1", "off")
     await floors.tick(MINUTE)
     floors.zone("red")
@@ -232,7 +230,7 @@ async def test_manual_turned_on_in_red_goes_off_at_once(floors: Floors) -> None:
 async def test_manual_in_the_pause_between_red_and_overload(floors: Floors) -> None:
     """Red, the pause: heat goes on; the overload is no new entry: cause turned_on."""
     events = _manual_events(floors)
-    await floors.setup(universal=UNIVERSAL, zones=True)
+    await floors.setup(zones=True)
     await _hvac(floors, "floor_1", "off")
     floors.zone("red")
     await floors.tick(MINUTE)

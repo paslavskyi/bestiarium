@@ -2,13 +2,13 @@
 What Bestiarium Climate reads of Bestiarium Devices: the whole contract.
 
 One relay lives in one integration (the owner's rule, DEV-008 review 18): a
-thermostat's switch is never a device relay. A virtual switch's power,
-though, is often a device: the relay that powers an air conditioner, whose
-power sensor the virtual switch reads. Its expected power is the heater's
-power, and while its relay is off (the load protection cut it) a heater that
-does not heat leaves the rotation until the power is back. So does one whose
-own socket (a field of its virtual switch) is off: the stepwise "off" cut it,
-or a person.
+thermostat's switch is never a device relay. What powers it, though, is often
+a device: the relay that powers an air conditioner, whose power sensor the
+thermostat reads. Its expected power is the heater's power, and while its
+relay is off (the load protection cut it) a heater that does not heat leaves
+the rotation until the power is back. So does one whose own socket (a field
+of an air conditioner thermostat) is off: the stepwise "off" cut it, or a
+person.
 """
 
 from __future__ import annotations
@@ -21,8 +21,6 @@ from homeassistant.const import STATE_OFF
 from homeassistant.helpers import entity_registry as er
 
 from .const import (
-    CONF_POWER_ENTITY,
-    CONF_POWER_SOCKET,
     DEVICES_ESTIMATE_SOURCE,
     DEVICES_EXPECTED_POWER_UNIQUE_ID,
     DEVICES_LARGE_DEFAULT,
@@ -30,7 +28,6 @@ from .const import (
     DEVICES_SWITCH,
     DOMAIN_BESTIARIUM_DEVICES,
 )
-from .switch import virtual_switch
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
@@ -49,45 +46,17 @@ def device_of_relay(hass: HomeAssistant, switch: str) -> ConfigEntry | None:
     )
 
 
-def power_entity(hass: HomeAssistant, switch: str) -> str | None:
-    """Return the power sensor a virtual switch of Climate reads, if it is one."""
-    found = virtual_switch(hass, switch)
-    return found[1].data.get(CONF_POWER_ENTITY) if found else None
-
-
-def switch_power(
-    hass: HomeAssistant, switch: str, power: str | None = None
-) -> float | None:
-    """
-    Return what the switch's power sensor reads, if it has one.
-
-    The sensor is the universal thermostat's own (`power`), else its virtual
-    switch's.
-    """
-    entity_id = power or power_entity(hass, switch)
-    state = hass.states.get(entity_id) if entity_id else None
+def switch_power(hass: HomeAssistant, power: str | None) -> float | None:
+    """Return what the thermostat's power sensor reads, if it has one."""
+    state = hass.states.get(power) if power else None
     try:
         return float(state.state) if state else None
     except ValueError:
         return None
 
 
-def power_socket(hass: HomeAssistant, switch: str) -> str | None:
-    """Return the socket of a virtual switch of Climate, if it has one."""
-    found = virtual_switch(hass, switch)
-    return found[1].data.get(CONF_POWER_SOCKET) if found else None
-
-
-def power_device(
-    hass: HomeAssistant, switch: str, power: str | None = None
-) -> ConfigEntry | None:
-    """
-    Return the Bestiarium device that powers a switch, by its power sensor.
-
-    The sensor is the universal thermostat's own (`power`), else its virtual
-    switch's.
-    """
-    power = power or power_entity(hass, switch)
+def power_device(hass: HomeAssistant, power: str | None) -> ConfigEntry | None:
+    """Return the Bestiarium device that powers a switch, by its power sensor."""
     devices = [
         entry
         for entry in hass.config_entries.async_entries(DOMAIN_BESTIARIUM_DEVICES)
@@ -124,10 +93,10 @@ class PowerSupply:
     """What powers a thermostat's switch, found once and again on a change."""
 
     switch: str
-    # The Bestiarium device that powers its virtual switch, and its relay
+    # The Bestiarium device that powers it, and its relay
     device: str | None = None
     relay: str | None = None
-    # The socket of an air conditioner thermostat or of a virtual switch
+    # The socket of an air conditioner thermostat
     socket: str | None = None
 
     @property
@@ -139,28 +108,22 @@ class PowerSupply:
 def power_supply(
     hass: HomeAssistant,
     switch: str,
-    power: str | None = None,
-    *,
-    socket: str | None = None,
+    power: str | None,
+    socket: str | None,
 ) -> PowerSupply:
-    """
-    Find what powers a switch: the device of its power sensor; a socket, if any.
-
-    The socket is an air conditioner thermostat's own (`socket`), else its
-    virtual switch's.
-    """
-    device = power_device(hass, switch, power)
+    """Find what powers a switch: the device of its power sensor; its socket."""
+    device = power_device(hass, power)
     return PowerSupply(
         switch,
         device=device.entry_id if device else None,
         relay=device.data.get(DEVICES_SWITCH) if device else None,
-        socket=socket or power_socket(hass, switch),
+        socket=socket,
     )
 
 
 def power_cut(hass: HomeAssistant, supply: PowerSupply) -> bool:
     """
-    Return whether the power of a virtual switch's device is off.
+    Return whether the power of a thermostat's switch is off.
 
     The relay of the device powering it, or its own socket: the load
     protection, the stepwise "off" (or a person) cut the power. A heater

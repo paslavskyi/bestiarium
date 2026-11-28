@@ -1,4 +1,4 @@
-"""Tests for the Bestiarium Climate climate platform (VirtualThermostat)."""
+"""Tests for the Bestiarium Climate climate platform (the thermostats' base)."""
 
 # ruff: noqa: S101
 
@@ -20,7 +20,7 @@ async def test_thermostat_creation_from_subentry(
     hass: HomeAssistant,
     climate_entry_with_thermostat,
 ) -> None:
-    """Test VirtualThermostat is created from thermostat subentry (hass, entry, subentry)."""
+    """A thermostat is created from its subentry (hass, entry, subentry)."""
     hass.states.async_set(
         "sensor.temp",
         "20",
@@ -34,7 +34,7 @@ async def test_thermostat_creation_from_subentry(
     states = hass.states.async_all("climate")
     assert len(states) == 1
     state = states[0]
-    assert state.attributes.get("hvac_modes") == ["heat", "off"]
+    assert state.attributes.get("hvac_modes") == ["auto", "heat", "off"]
 
 
 async def test_thermostat_temperature_tracking_updates_cur_temp(
@@ -55,7 +55,7 @@ async def test_thermostat_temperature_tracking_updates_cur_temp(
     state = hass.states.async_all("climate")[0]
     assert float(state.attributes.get("current_temperature", 0)) == 19.0
 
-    # Set target above current -> heating demand -> hvac_action heating (after mode heat)
+    # Set target above current -> heating demand -> hvac_action heating (after mode auto)
     await hass.services.async_call(
         "climate",
         "set_temperature",
@@ -68,7 +68,7 @@ async def test_thermostat_temperature_tracking_updates_cur_temp(
     await hass.services.async_call(
         "climate",
         "set_hvac_mode",
-        {"entity_id": state.entity_id, "hvac_mode": HVACMode.HEAT},
+        {"entity_id": state.entity_id, "hvac_mode": HVACMode.AUTO},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -101,7 +101,7 @@ async def test_thermostat_hvac_action_idle_when_temp_met(
     await hass.services.async_call(
         "climate",
         "set_hvac_mode",
-        {"entity_id": state.entity_id, "hvac_mode": HVACMode.HEAT},
+        {"entity_id": state.entity_id, "hvac_mode": HVACMode.AUTO},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -204,13 +204,13 @@ async def test_target_before_a_preset_survives_a_restart(
 async def test_mode_and_target_survive_a_restart_without_temperature(
     hass: HomeAssistant, climate_entry_with_thermostat
 ) -> None:
-    """Unavailable at shutdown (no temperature): heat and 23 °C come back."""
+    """Unavailable at shutdown (no temperature): auto and 23 °C come back."""
     mock_restore_cache_with_extra_data(
         hass,
         [
             (
                 State("climate.room_thermostat", STATE_UNAVAILABLE),
-                {"hvac_mode": "heat", "temperature": 23.0, "preset_mode": None},
+                {"hvac_mode": "auto", "temperature": 23.0, "preset_mode": None},
             )
         ],
     )
@@ -218,7 +218,7 @@ async def test_mode_and_target_survive_a_restart_without_temperature(
     await hass.async_block_till_done()
 
     state = hass.states.get("climate.room_thermostat")
-    assert state.state == "heat"
+    assert state.state == "auto"
     assert state.attributes["temperature"] == 23.0
 
 

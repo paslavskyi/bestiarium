@@ -21,6 +21,9 @@ from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant.common import MockConfigEntry
 
 import custom_components.bestiarium_climate as climate
+from custom_components.bestiarium_climate.config_flow import (
+    BestiariumClimateFlowHandler,
+)
 from custom_components.bestiarium_climate.const import (
     ControlSettings,
     ControlState,
@@ -33,8 +36,6 @@ from custom_components.bestiarium_climate.const import (
     DEFAULT_POWER_TOLERANCE_SECONDS,
     DEFAULT_UNIVERSAL_MIN_POWER,
     DOMAIN,
-    SUBENTRY_TYPE_SWITCH,
-    SUBENTRY_TYPE_THERMOSTAT,
     SUBENTRY_TYPE_AC,
     SUBENTRY_TYPE_UNIVERSAL,
     ClimateMode,
@@ -142,68 +143,6 @@ async def test_config_flow_reconfigure(hass: HomeAssistant) -> None:
     await hass.config_entries.async_unload(entry.entry_id)
 
 
-async def test_switch_subentry_flow_create(
-    hass: HomeAssistant, climate_entry: MockConfigEntry
-) -> None:
-    """A switch has no mode of its own; hysteresis and delay get defaults."""
-    hass.states.async_set(
-        "sensor.power_test",
-        "100",
-        {"device_class": "power", "unit_of_measurement": "W"},
-    )
-
-    result = await hass.config_entries.subentries.async_init(
-        (climate_entry.entry_id, SUBENTRY_TYPE_SWITCH),
-        context={"source": SOURCE_USER},
-    )
-    assert result["type"] == FlowResultType.FORM
-    assert result["step_id"] == "user"
-
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], SWITCH_INPUT
-    )
-    assert result["type"] == FlowResultType.CREATE_ENTRY
-    assert result["title"] == "Heating Switch"
-
-    sub = next(iter(climate_entry.subentries.values()))
-    assert sub.subentry_type == SUBENTRY_TYPE_SWITCH
-    assert "mode" not in sub.data
-    assert sub.data["power_hysteresis_percent"] == DEFAULT_POWER_HYSTERESIS_PERCENT
-    assert sub.data["power_delay_seconds"] == DEFAULT_POWER_DELAY_SECONDS
-    assert "heating_action" in sub.data
-    assert "cooling_action" not in sub.data
-
-
-async def test_switch_needs_heating_or_cooling(
-    hass: HomeAssistant, climate_entry: MockConfigEntry
-) -> None:
-    """Without a heating and a cooling action the form refuses."""
-    result = await hass.config_entries.subentries.async_init(
-        (climate_entry.entry_id, SUBENTRY_TYPE_SWITCH),
-        context={"source": SOURCE_USER},
-    )
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"],
-        {key: value for key, value in SWITCH_INPUT.items() if key != "heating_action"},
-    )
-    assert result["type"] == FlowResultType.FORM
-    assert result["errors"] == {"base": "heating_or_cooling_required"}
-
-
-async def test_switch_action_is_validated(
-    hass: HomeAssistant, climate_entry: MockConfigEntry
-) -> None:
-    """An action HA cannot run as a script is refused."""
-    result = await hass.config_entries.subentries.async_init(
-        (climate_entry.entry_id, SUBENTRY_TYPE_SWITCH),
-        context={"source": SOURCE_USER},
-    )
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {**SWITCH_INPUT, "heating_action": [{"nonsense": 1}]}
-    )
-    assert result["errors"] == {"heating_action": "invalid_action"}
-
-
 async def _add(
     hass: HomeAssistant, entry: MockConfigEntry, kind: str, *steps: dict
 ) -> dict:
@@ -217,149 +156,30 @@ async def _add(
     return result
 
 
-async def _virtual_switch(hass: HomeAssistant, entry: MockConfigEntry) -> str:
-    """Add the switch of SWITCH_INPUT (heating only); return its entity id."""
-    hass.states.async_set("sensor.power_test", "0")
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await _add(hass, entry, SUBENTRY_TYPE_SWITCH, SWITCH_INPUT)
-    return er.async_get(hass).async_get_entity_id(
-        "switch", DOMAIN, next(iter(entry.subentries))
-    )
-
-
-async def test_thermostat_needs_the_action_of_its_mode(
-    hass: HomeAssistant, climate_entry: MockConfigEntry
-) -> None:
-    """A cooling thermostat cannot use a virtual switch that only heats."""
-    switch = await _virtual_switch(hass, climate_entry)
-
-    result = await _add(
-        hass,
-        climate_entry,
-        SUBENTRY_TYPE_THERMOSTAT,
-        {
-            **THERMOSTAT_INPUT,
-            "target_switch": switch,
-            "thermostat_mode": ClimateMode.COOLING,
-        },
-    )
-
-    assert result["errors"] == {"target_switch": "switch_has_no_action"}
-
-
-async def test_one_switch_one_thermostat(
-    hass: HomeAssistant, climate_entry: MockConfigEntry
-) -> None:
-    """A second thermostat on a switch already taken is refused, any mode."""
-    hass.states.async_set("switch.room_heat", "off")
-    await _add(hass, climate_entry, SUBENTRY_TYPE_THERMOSTAT, THERMOSTAT_INPUT, {})
-
-    result = await _add(
-        hass,
-        climate_entry,
-        SUBENTRY_TYPE_THERMOSTAT,
-        {**THERMOSTAT_INPUT, "name": "Second"},
-    )
-
-    assert result["errors"] == {"target_switch": "switch_taken"}
-
-
-async def test_switch_keeps_the_action_its_thermostat_needs(
-    hass: HomeAssistant, climate_entry: MockConfigEntry
-) -> None:
-    """Reconfiguring away the heating action of a heating thermostat's switch fails."""
-    switch = await _virtual_switch(hass, climate_entry)
-    await _add(
-        hass,
-        climate_entry,
-        SUBENTRY_TYPE_THERMOSTAT,
-        {**THERMOSTAT_INPUT, "target_switch": switch},
-        {},
-    )
-    subentry_id = next(
-        sub.subentry_id
-        for sub in climate_entry.subentries.values()
-        if sub.subentry_type == SUBENTRY_TYPE_SWITCH
-    )
-
-    flow = hass.config_entries.subentries
-    result = await flow.async_init(
-        (climate_entry.entry_id, SUBENTRY_TYPE_SWITCH),
-        context={"source": SOURCE_RECONFIGURE, "subentry_id": subentry_id},
-    )
-    result = await flow.async_configure(
-        result["flow_id"],
-        {
-            **{k: v for k, v in SWITCH_INPUT.items() if k != "heating_action"},
-            "cooling_action": [{"action": "switch.turn_on"}],
-        },
-    )
-
-    assert result["errors"] == {"heating_action": "needed_by_thermostat"}
-
-
-async def test_thermostat_subentry_flow_two_steps(
-    hass: HomeAssistant,
+async def test_the_menu_offers_the_two_thermostats(
     climate_entry: MockConfigEntry,
 ) -> None:
-    """Test creating a thermostat subentry (two-step: basic then presets)."""
-    hass.states.async_set(
-        "sensor.temp_room",
-        "20",
-        {"device_class": "temperature", "unit_of_measurement": "°C"},
+    """Criterion 1 (DEV-019): a new subentry is a universal or an AC thermostat."""
+    types = BestiariumClimateFlowHandler.async_get_supported_subentry_types(
+        climate_entry
     )
-    hass.states.async_set("switch.room_heat", "off")
-
-    result = await hass.config_entries.subentries.async_init(
-        (climate_entry.entry_id, SUBENTRY_TYPE_THERMOSTAT),
-        context={"source": SOURCE_USER},
-    )
-    assert result["type"] == FlowResultType.FORM
-    assert result["step_id"] == "basic"
-
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"],
-        {
-            "name": "Room Thermostat",
-            "temperature_sensor": "sensor.temp_room",
-            "target_switch": "switch.room_heat",
-            "thermostat_mode": ClimateMode.HEATING,
-            "cold_tolerance": 0.3,
-            "hot_tolerance": 0.3,
-        },
-    )
-    assert result["type"] == FlowResultType.FORM
-    assert result["step_id"] == "presets"
-
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"],
-        {},
-    )
-    assert result["type"] == FlowResultType.CREATE_ENTRY
-    assert result["title"] == "Room Thermostat"
-
-    entry = hass.config_entries.async_get_entry(climate_entry.entry_id)
-    assert entry is not None
-    assert hasattr(entry, "subentries") and len(entry.subentries) == 1
-    sub = next(iter(entry.subentries.values()))
-    assert sub.subentry_type == SUBENTRY_TYPE_THERMOSTAT
-    assert sub.data.get("temperature_sensor") == "sensor.temp_room"
-    assert sub.data.get("target_switch") == "switch.room_heat"
+    assert set(types) == {
+        SUBENTRY_TYPE_UNIVERSAL,
+        SUBENTRY_TYPE_AC,
+    }
 
 
-SWITCH_INPUT = {
-    "name": "Heating Switch",
-    "power_entity": "sensor.power_test",
-    "min_power": 40.0,
-    "heating_action": {
-        "action": "switch.turn_on",
-        "target": {"entity_id": "switch.heat"},
-    },
-    "off_action": {
-        "action": "switch.turn_off",
-        "target": {"entity_id": "switch.heat"},
-    },
-}
+@pytest.mark.parametrize("language", ["en", "uk"])
+def test_the_texts_are_of_the_two_thermostats(language: str) -> None:
+    """The translations have the forms of the two thermostats only."""
+    path = Path(climate.__file__).parent / "translations" / f"{language}.json"
+    texts = json.loads(path.read_text(encoding="utf-8"))
+    assert set(texts["config_subentries"]) == {
+        SUBENTRY_TYPE_UNIVERSAL,
+        SUBENTRY_TYPE_AC,
+    }
+
+
 THERMOSTAT_INPUT = {
     "name": "Room Thermostat",
     "temperature_sensor": "sensor.temp_room",
@@ -428,29 +248,10 @@ async def test_reconfigure_entry_message_from_integration_translations(
     assert result.get("translation_domain") is None
 
 
-async def test_reconfigure_switch_subentry_message_from_integration_translations(
-    hass: HomeAssistant, climate_entry: MockConfigEntry
-) -> None:
-    """Switch subentry reconfigure: success text from this integration."""
-    hass.states.async_set(
-        "sensor.power_test",
-        "100",
-        {"device_class": "power", "unit_of_measurement": "W"},
-    )
-
-    result = await _create_and_reconfigure_subentry(
-        hass, climate_entry, SUBENTRY_TYPE_SWITCH, [SWITCH_INPUT]
-    )
-
-    assert result["type"] == FlowResultType.ABORT
-    assert result["reason"] == "reconfigure_successful"
-    assert result.get("translation_domain") is None
-
-
 async def test_reconfigure_thermostat_subentry_message_from_integration_translations(
     hass: HomeAssistant, climate_entry: MockConfigEntry
 ) -> None:
-    """Thermostat subentry reconfigure: success text from this integration."""
+    """A thermostat's reconfigure: success text from this integration."""
     hass.states.async_set(
         "sensor.temp_room",
         "20",
@@ -459,7 +260,7 @@ async def test_reconfigure_thermostat_subentry_message_from_integration_translat
     hass.states.async_set("switch.room_heat", "off")
 
     result = await _create_and_reconfigure_subentry(
-        hass, climate_entry, SUBENTRY_TYPE_THERMOSTAT, [THERMOSTAT_INPUT, {}]
+        hass, climate_entry, SUBENTRY_TYPE_UNIVERSAL, [THERMOSTAT_INPUT, {}, {}]
     )
 
     assert result["type"] == FlowResultType.ABORT
@@ -504,53 +305,6 @@ def test_control_texts_are_translated(language: str) -> None:
     assert set(texts["options"]["step"]["init"]["data"]) == {
         f.name for f in fields(ControlSettings)
     }
-
-
-async def test_switch_power_socket_is_optional(
-    hass: HomeAssistant, climate_entry: MockConfigEntry
-) -> None:
-    """DEV-010: a switch may name its socket; the Climate switches are not offered."""
-    hass.states.async_set(
-        "sensor.power_test",
-        "100",
-        {"device_class": "power", "unit_of_measurement": "W"},
-    )
-    er.async_get(hass).async_get_or_create(
-        "switch", DOMAIN, "other", suggested_object_id="other_virtual"
-    )
-    result = await hass.config_entries.subentries.async_init(
-        (climate_entry.entry_id, SUBENTRY_TYPE_SWITCH),
-        context={"source": SOURCE_USER},
-    )
-    field = next(
-        key for key in result["data_schema"].schema if key.schema == "power_socket"
-    )
-    selector = result["data_schema"].schema[field]
-    assert selector.config["exclude_entities"] == ["switch.other_virtual"]
-
-    result = await hass.config_entries.subentries.async_configure(
-        result["flow_id"], {**SWITCH_INPUT, "power_socket": "switch.ac_socket"}
-    )
-    assert result["type"] == FlowResultType.CREATE_ENTRY
-    sub = next(iter(climate_entry.subentries.values()))
-    assert sub.data["power_socket"] == "switch.ac_socket"
-
-
-async def test_an_old_switch_has_no_socket(
-    hass: HomeAssistant, climate_entry: MockConfigEntry
-) -> None:
-    """DEV-010: a switch saved before has no socket and the defaults of turning off."""
-    result = await hass.config_entries.subentries.async_init(
-        (climate_entry.entry_id, SUBENTRY_TYPE_SWITCH),
-        context={"source": SOURCE_USER},
-    )
-    await hass.config_entries.subentries.async_configure(
-        result["flow_id"], SWITCH_INPUT
-    )
-    sub = next(iter(climate_entry.subentries.values()))
-    assert "power_socket" not in sub.data
-    settings = ControlSettings.of(climate_entry)
-    assert (settings.off_attempts, settings.off_interval_seconds) == (3, 300)
 
 
 UNIVERSAL_POWER_INPUT = {"power_entity": "sensor.heater_power"}
@@ -610,23 +364,11 @@ async def test_universal_power_sensor_is_optional(
     assert "power_entity" not in _universal_subentry(climate_entry).data
 
 
-async def test_universal_offers_no_virtual_switch(
-    hass: HomeAssistant, climate_entry: MockConfigEntry
-) -> None:
-    """The virtual switches of Climate have their own power: not offered."""
-    er.async_get(hass).async_get_or_create(
-        "switch", DOMAIN, "other", suggested_object_id="other_virtual"
-    )
-    result = await _universal(hass, climate_entry)
-    selector = _selector_of(result, "target_switch")
-    assert selector.config["exclude_entities"] == ["switch.other_virtual"]
-
-
 async def test_universal_refuses_a_taken_switch(
     hass: HomeAssistant, climate_entry: MockConfigEntry
 ) -> None:
-    """One switch, one thermostat: an old thermostat's switch is taken."""
-    await _add(hass, climate_entry, SUBENTRY_TYPE_THERMOSTAT, THERMOSTAT_INPUT, {})
+    """One switch, one thermostat: a second one on the same switch is refused."""
+    await _universal(hass, climate_entry, THERMOSTAT_INPUT, {}, {})
     result = await _universal(hass, climate_entry, {**THERMOSTAT_INPUT, "name": "U"})
     assert result["errors"] == {"target_switch": "switch_taken"}
 
@@ -642,20 +384,6 @@ async def test_universal_refuses_a_device_relay(
     ).add_to_hass(hass)
     result = await _universal(hass, climate_entry, THERMOSTAT_INPUT)
     assert result["errors"] == {"target_switch": "switch_is_device"}
-
-
-async def test_old_thermostat_refuses_the_universals_switch(
-    hass: HomeAssistant, climate_entry: MockConfigEntry
-) -> None:
-    """The old thermostat's form counts the universal thermostats too."""
-    await _universal(hass, climate_entry, THERMOSTAT_INPUT, {}, {})
-    result = await _add(
-        hass,
-        climate_entry,
-        SUBENTRY_TYPE_THERMOSTAT,
-        {**THERMOSTAT_INPUT, "name": "Old"},
-    )
-    assert result["errors"] == {"target_switch": "switch_taken"}
 
 
 async def test_universal_reconfigure_clears_the_power_sensor(
