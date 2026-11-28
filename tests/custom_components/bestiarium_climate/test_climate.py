@@ -11,7 +11,6 @@ from pytest_homeassistant.common import (
     mock_restore_cache_with_extra_data,
 )
 
-from custom_components.bestiarium_climate.const import DOMAIN
 
 pytestmark = pytest.mark.usefixtures("enable_custom_integrations")
 

@@ -411,7 +411,7 @@ Coverage:
 - Universal and air conditioner thermostat subentry flows: basic, power and presets steps
 - Validation errors: `invalid_capacity`, `name_required`, `required`, `switch_taken`, `switch_is_device`, `ac_taken`
 - Repairs of a thermostat or entry that is gone are deleted at start and when the entry is removed; a fix that finds its thermostat gone deletes its issue (review 20, C6)
-- Repairs, all fixable: `switch_is_device` (another switch for the thermostat), `socket_gone` (another socket, or none)
+- Repairs, all fixable: `switch_is_device` (another switch for the thermostat), `socket_gone` (another socket, or none); the fix of an issue of any other kind (left by an older version) only deletes it
 - `strings.json` removed: the translations are the only source of the texts
 - Abort reasons: `reconfigure_successful` — passed explicitly to `async_update_and_abort` in the entry and both subentry reconfigure flows. The explicit `reason="reconfigure_successful"` makes HA show this integration's translated message; without it HA uses the core text, which has no Ukrainian translation yet.
 - Entity names: `Capacity` (number entity)
@@ -423,7 +423,6 @@ Coverage:
 ### `test_config_flow.py`
 - Create main entry with custom values and defaults
 - Reconfigure main entry (no capacity field); control settings in the options; translations of states and settings
-- Switch subentry: create (no mode, hysteresis and delay defaults), a heating or cooling action required, an invalid action refused, the action a thermostat needs kept
 - The menu offers the universal and the air conditioner thermostat only, and the translations have their forms only (DEV-019)
 - Universal thermostat subentry: basic, power, presets; the power sensor optional, its defaults; a taken switch or a device relay refused; a cleared power sensor goes; every field translated
 
@@ -436,7 +435,7 @@ Coverage:
 
 ### `test_power_supply.py`
 - A universal thermostat read by its power sensor, the Bestiarium device of that sensor its power: "No power" while its relay is off, no command, no failed attempt, a start at once when it is back, after the pause after an "off"; a device added later, or its relay renamed, is followed; changes of the devices in a row make one cycle; two devices on one sensor, or the devices' large default, are no knowledge
-- The repairs of a thermostat on a device relay: fixed in its form, gone with the thermostat or the entry, a fix of a gone thermostat removes its issue; the options reload nothing
+- The repairs of a thermostat on a device relay: fixed in its form, gone with the thermostat or the entry, a fix of a gone thermostat removes its issue; each kind of issue gets its own fix, one of a removed kind is deleted by it; the options reload nothing
 - A reload during a long "on" turns nothing off; a cycle asked inside a script carries no script stack (HA's recursion guard)
 - A renamed switch, temperature sensor or power sensor is written into the subentry; the entry reloads and works
 

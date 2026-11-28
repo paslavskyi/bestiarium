@@ -7,12 +7,10 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from homeassistant.config_entries import ConfigEntryDisabler
 from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -22,7 +20,6 @@ from custom_components.bestiarium_climate.const import (
     EVENT_SWITCH_OUT_OF_CONTROL,
 )
 from custom_components.bestiarium_climate.control import Reading, ThermostatControl
-from custom_components.bestiarium_climate.repairs import ThermostatSwitchRepairFlow
 
 from .test_balancer import MINUTE, Floors, _hvac, _temperatures, floors
 

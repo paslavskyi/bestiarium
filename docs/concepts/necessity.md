@@ -96,4 +96,4 @@ never read), the switch's own heating/cooling field. Kept: the four zone
 sensors, `red_threshold` of the red one (the balancer reads it),
 `load_limit_changed`, the overload events, `device_turned_on/off`,
 `mode_applied`, the control events, the logbook descriptions, the climate
-virtual switch.
+virtual switch (removed later, in DEV-019).

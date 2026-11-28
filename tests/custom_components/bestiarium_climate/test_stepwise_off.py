@@ -8,7 +8,7 @@ cut and the event "power cut". The thermostat never turns the socket on.
 
 # ruff: noqa: S101
 
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import AsyncGenerator
 from datetime import timedelta
 from typing import Any
 from unittest.mock import patch
@@ -17,7 +17,7 @@ import pytest
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.config_entries import ConfigEntry, ConfigSubentryData
 from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE
-from homeassistant.core import Event, HomeAssistant, ServiceRegistry, callback
+from homeassistant.core import Event, HomeAssistant, ServiceRegistry
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
