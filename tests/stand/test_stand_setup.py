@@ -362,9 +362,6 @@ class _Registry:
     def control_state(self, _thermostat: str) -> str:
         return "sensor.stand_ac_1_control_state"
 
-    def ir_switch(self, thermostat: str) -> str:
-        return f"switch.{thermostat.lower().replace(' ', '_')}_switch"
-
 
 def test_reset_leaves_always_on_devices_on() -> None:
     """The reset turns the cooker and fridge on, so the queue starts at once."""
@@ -514,21 +511,21 @@ def test_the_stepwise_off_has_its_scenarios() -> None:
     assert {"delay": {"seconds": 60}} in red
 
 
-async def test_the_switch_glitch_picks_the_ac_whose_switch_is_on(
+async def test_the_switch_glitch_picks_the_ac_that_draws_power(
     hass: HomeAssistant,
 ) -> None:
-    """SRC-142: by its switch, not by its knob: AC 1 draws, its switch is off."""
+    """SRC-142: by the power its thermostat reads: AC 1 knob at 1200, socket off."""
     scripts = scenario_scripts(_Registry())
     (variables,) = [
         s for s in scripts["climate_switch_glitch"]["sequence"] if "variables" in s
     ]
     hass.states.async_set("number.mock_ac_1_mock_power", "1200.0")
-    hass.states.async_set("switch.stand_ac_1_switch", "off")
-    hass.states.async_set("switch.stand_ac_2_switch", "on")
+    hass.states.async_set("sensor.mock_ac_1_power", "0")
+    hass.states.async_set("sensor.mock_ac_2_power", "1200")
     ac = Template(variables["variables"]["ac"], hass).async_render()
     assert ac == "number.mock_ac_2_mock_power"
 
-    hass.states.async_set("switch.stand_ac_2_switch", "off")
+    hass.states.async_set("sensor.mock_ac_2_power", "5")
     assert Template(variables["variables"]["ac"], hass).async_render() == ""
 
 

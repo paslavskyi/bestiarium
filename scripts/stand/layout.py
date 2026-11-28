@@ -128,6 +128,8 @@ AC_THERMOSTAT = (
 RETIRED_THERMOSTATS = frozenset({"Stand floor 1", "Stand floor 2", "Stand floor 3"})
 AC_RUNNING_W = 1200
 AC_STANDBY_W = 5
+# The stand's thermostats read an air conditioner running from this power
+AC_MIN_POWER_W = 20
 MODES = ("Grid on", "Night")
 YELLOW_W = 3750  # the yellow threshold: 75 % of 5000 W
 RED_W = 4500  # the red threshold: 90 % of 5000 W

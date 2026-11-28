@@ -16,10 +16,8 @@ from .layout import (
     IR,
     MOCK,
     STAND_ACS,
-    TEMPLATE,
     TOKEN_ENV,
     UNIVERSAL_THERMOSTATS,
-    template_switch,
 )
 
 if TYPE_CHECKING:
@@ -149,16 +147,6 @@ class Registry:
             for e in self.entities
             if e["platform"] == CLIMATE and e["config_entry_id"] in entry_ids
         ]
-
-    def ir_switch(self, thermostat: str) -> str:
-        """Return the template switch that plays an AC's IR, by its thermostat."""
-        for entity in self.entities:
-            if entity["platform"] == TEMPLATE and entity[
-                "original_name"
-            ] == template_switch(thermostat):
-                return entity["entity_id"]
-        msg = f"No IR switch of {thermostat}"
-        raise StandError(msg)
 
     def thermostat(self, thermostat: str) -> str:
         """Return the climate entity of a stand thermostat, by its name."""

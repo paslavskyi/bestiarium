@@ -10,6 +10,7 @@ import json
 from typing import TYPE_CHECKING, Any
 
 from .layout import (
+    AC_MIN_POWER_W,
     AC_THERMOSTAT,
     CLIMATE,
     DEVICES,
@@ -268,7 +269,7 @@ async def recreate_climate(ha: HomeAssistant, reg: Registry) -> None:
             },
             {
                 "power_entity": reg.mock("sensor", f"mock_{socket}_power"),
-                "min_power": 20,
+                "min_power": AC_MIN_POWER_W,
                 "power_tolerance_seconds": 60,
                 "power_hysteresis_percent": 20,
                 "power_delay_seconds": 10,
@@ -294,7 +295,7 @@ async def recreate_climate(ha: HomeAssistant, reg: Registry) -> None:
         },
         {
             "power_entity": reg.mock("sensor", f"mock_{socket}_power"),
-            "min_power": 20,
+            "min_power": AC_MIN_POWER_W,
             "power_tolerance_seconds": 60,
             "power_hysteresis_percent": 20,
             "power_delay_seconds": 10,

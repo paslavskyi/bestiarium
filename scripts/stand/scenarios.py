@@ -22,6 +22,7 @@ from custom_components.bestiarium_mock.const import (
 
 from .ha import StandError
 from .layout import (
+    AC_MIN_POWER_W,
     AC_RUNNING_W,
     AC_STANDBY_W,
     AC_THERMOSTAT,
@@ -260,13 +261,15 @@ def scenario_scripts(reg: Registry) -> dict[str, dict[str, Any]]:
 
     ir_hangs = [reg.mock("switch", f"mock_{ac}_ir_hangs") for _, _, ac in STAND_ACS]
     ac_powers = [reg.mock("number", f"mock_{ac}_mock_power") for _, _, ac in STAND_ACS]
-    # The power knob of the first air conditioner whose switch is on, or ''
-    # (SRC-142: by its switch, not by its knob)
+    # The power knob of the first air conditioner that draws power, or ''
+    # (SRC-142: by the power its thermostat reads, not by its knob; its
+    # template switch only shows the last command)
     running_ac = (
         "".join(
-            f"{{% {'elif' if n else 'if'} is_state('{reg.ir_switch(name)}', 'on') %}}"
-            + reg.mock("number", f"mock_{ac}_mock_power")
-            for n, (name, _, ac) in enumerate(STAND_ACS)
+            f"{{% {'elif' if n else 'if'} "
+            f"states('{reg.mock('sensor', f'mock_{ac}_power')}') | float(0)"
+            f" >= {AC_MIN_POWER_W} %}}" + reg.mock("number", f"mock_{ac}_mock_power")
+            for n, (_, _, ac) in enumerate(STAND_ACS)
         )
         + "{% endif %}"
     )
@@ -528,7 +531,7 @@ def scenario_scripts(reg: Registry) -> dict[str, dict[str, Any]]:
             "alias": "Стенд: клімат — збій вимикача працюючого кондиціонера",
             "icon": "mdi:flash-alert",
             # In the zone as it is: the first running air conditioner draws
-            # its standby for 15 s, its switch shows "off" for a moment
+            # its standby for 15 s, its thermostat reads "off" for a moment
             "sequence": [
                 {"variables": {"ac": running_ac}},
                 {"condition": "template", "value_template": "{{ ac != '' }}"},
