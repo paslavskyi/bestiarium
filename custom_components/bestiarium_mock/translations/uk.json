@@ -25,6 +25,9 @@
       "ignores_off": {
         "name": "Ігнорує вимкнути"
       },
+      "home_power_grid_home": {
+        "name": "Реле «місто → квартира»"
+      },
       "home_power_inverter_home": {
         "name": "Реле «інвертор → дім»"
       },
@@ -134,7 +137,7 @@
         "name": "Зсув датчика"
       },
       "home_power_grid_power": {
-        "name": "З мережі"
+        "name": "З мережі (− у мережу)"
       },
       "home_power_sun_power": {
         "name": "Сонце"

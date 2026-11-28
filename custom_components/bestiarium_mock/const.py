@@ -246,14 +246,10 @@ READING_DROPOUT_MAX_S = 40
 # The home power of the stand (DEV-014): what the power flow card reads in the
 # owner's home, set by hand or by the stand's scenarios
 # The names of the home's modes, as the card shows them
-HOME_POWER_MODES = (
-    "Звичайний",
-    "Потужний",
-    "Потужний + зарядка від сонця",
-    "Автономний",
-)
-# Relays and the grid: on in a calm home
-HOME_POWER_SWITCHES = ("inverter_home", "grid_inverter", "grid_present")
+HOME_POWER_MODES = ("Звичайний", "Потужний", "Самозабезпечення")
+# Relays and the grid: on in a calm home. The grid's relay is the home's
+# preferred input of the ATS, the inverter's its backup (DEV-018)
+HOME_POWER_SWITCHES = ("grid_home", "inverter_home", "grid_inverter", "grid_present")
 
 
 @dataclass(frozen=True)
@@ -269,7 +265,8 @@ class HomePowerNumber:
 
 
 HOME_POWER_NUMBERS: tuple[HomePowerNumber, ...] = (
-    HomePowerNumber("grid_power", 0, 10000, 10, "W", 0),
+    # "-" is a feed into the grid: the inverter gives more sun than the home takes
+    HomePowerNumber("grid_power", -10000, 10000, 10, "W", 0),
     HomePowerNumber("sun_power", 0, 10, 0.1, "kW", 0),
     # "+" is a discharge, as the home's sensor
     HomePowerNumber("battery_flow", -5, 5, 0.1, "kW", 0),

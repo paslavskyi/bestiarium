@@ -25,6 +25,9 @@ TEMPLATE = "template"
 DASHBOARD = "bestiarium-stand"
 # The card of Bestiarium Mode (DEV-014) on the stand dashboard
 POWER_FLOW_CARD = "custom:bestiarium-power-flow-card"
+# What the stand's home draws after the reset (the cooker 400 W, the fridge
+# 100 W, standbys): "From the grid" of a calm home, the inverter idle (DEV-018)
+CALM_HOME_W = 600
 SCRIPT_PREFIX = "bestiarium_stand_"
 ZONES = ("green", "yellow", "red", "overload")
 ZONE_CHECK_SECONDS = 15

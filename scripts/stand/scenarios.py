@@ -25,6 +25,7 @@ from .layout import (
     AC_RUNNING_W,
     AC_STANDBY_W,
     AC_THERMOSTAT,
+    CALM_HOME_W,
     MODE,
     RED_W,
     SCRIPT_PREFIX,
@@ -336,7 +337,7 @@ def scenario_scripts(reg: Registry) -> dict[str, dict[str, Any]]:
                     for _, thermometer, _ in (*THERMOSTATS, *UNIVERSAL_THERMOSTATS)
                 ),
                 *_ac_reset(reg),
-                *_home_power(reg, HOME_POWER_MODES[0]),
+                *_home_power(reg, HOME_POWER_MODES[0], grid_power=CALM_HOME_W),
                 wait(2),
             ],
         },
@@ -1042,12 +1043,15 @@ def _home_power(
 
 def _power_scenarios(reg: Registry, reset: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """
-    Return the scenarios of the power flow card (DEV-014): one per criterion.
+    Return the scenarios of the power flow card (DEV-014, DEV-018).
 
     The home's power on the stand is the stand's grid (its sockets, about
-    0.5 kW after the reset); the rest is the home power's knobs.
+    0.5 kW after the reset); the rest is the home power's knobs. The home is
+    on the grid while the grid's relay is on (DEV-018); "self-sufficiency"
+    cuts it and the grid's relay into the inverter.
     """
-    normal, powerful, solar, autonomous = HOME_POWER_MODES
+    normal, powerful, self_sufficient = HOME_POWER_MODES
+    off_the_grid = ("grid_home", "grid_inverter")
 
     def scenario(alias: str, *steps: dict[str, Any]) -> dict[str, Any]:
         return {
@@ -1058,43 +1062,45 @@ def _power_scenarios(reg: Registry, reset: dict[str, Any]) -> dict[str, dict[str
 
     return {
         "power_normal": scenario(
-            "звичайний, надлишок сонця, батарея стоїть",
-            *_home_power(reg, normal, grid_power=1000, sun_power=1.8),
+            "звичайний, інвертор віддає сонце в мережу",
+            *_home_power(reg, normal, grid_power=-1000, sun_power=1.8),
+        ),
+        "power_normal_charging": scenario(
+            "звичайний, мережа заряджає через інвертор",
+            *_home_power(reg, normal, grid_power=3000),
         ),
         "power_powerful": scenario(
             "потужний",
-            *_home_power(reg, powerful, off=("inverter_home",), grid_power=1000),
+            *_home_power(reg, powerful, off=("grid_inverter",), grid_power=1000),
         ),
         "power_solar_charging": scenario(
-            "потужний + зарядка від сонця",
+            "самозабезпечення, сонце заряджає батарею",
             *_home_power(
                 reg,
-                solar,
-                off=("inverter_home", "grid_inverter"),
-                grid_power=500,
+                self_sufficient,
+                off=off_the_grid,
                 sun_power=1.8,
                 battery_flow=-0.6,
             ),
         ),
         "power_autonomous": scenario(
-            "автономний, без сонця, батарея віддає",
-            *_home_power(reg, autonomous, off=("grid_inverter",), battery_flow=0.9),
+            "самозабезпечення, без сонця, батарея віддає",
+            *_home_power(reg, self_sufficient, off=off_the_grid, battery_flow=0.9),
         ),
+        # The grid's relay stays on: without the grid the ATS goes over
         "power_outage": scenario(
             "світла немає",
-            *_home_power(
-                reg, powerful, off=("inverter_home", "grid_present"), battery_flow=1.1
-            ),
+            *_home_power(reg, normal, off=("grid_present",), battery_flow=1.1),
         ),
         # The review's exception (DEV-014-03, 1): the sensor sees a discharge
         # only once the charge falls; the card shows it at once
         "power_outage_sensor_lags": scenario(
-            "автономний, світла немає, датчик батареї ще 0",
-            *_home_power(reg, autonomous, off=("grid_inverter", "grid_present")),
+            "самозабезпечення, світла немає, датчик батареї ще 0",
+            *_home_power(reg, self_sufficient, off=(*off_the_grid, "grid_present")),
         ),
         "power_no_data": scenario(
             "немає даних про споживання дому",
-            *_home_power(reg, normal, grid_power=1000, sun_power=1.8),
+            *_home_power(reg, normal, grid_power=-1000, sun_power=1.8),
             {
                 "action": "select.select_option",
                 "target": {

@@ -4,6 +4,9 @@
 // The entities of the owner's home; a card's `entities` overrides them
 export const DEFAULTS = {
   mode: "sensor.zhyvlennia_rezhym",
+  // The preferred input of the home's ATS: the home is on the grid while it is on
+  grid_home_relay: "switch.rele_misto_kvartira",
+  // The backup input of the ATS: always on, the home goes over when the grid goes
   inverter_home_relay: "switch.rele_invertor_dim",
   grid_inverter_relay: "switch.serverna_rele_invertor",
   grid_present: "binary_sensor.zhyvlennia_merezha_ye",
@@ -19,6 +22,10 @@ export const DEFAULTS = {
 
 // Below this power (kW) nothing flows
 const THRESHOLD = 0.05;
+// The inverter's exchange with the grid is a difference of two meter reports
+// that come apart, and the idle inverter takes 40-50 W through its relay: below
+// this (kW) the exchange does not flow, so the wire does not flicker
+const EXCHANGE_THRESHOLD = 0.15;
 const DASH = "—";
 
 export const KEYS = {
@@ -45,6 +52,7 @@ export function readings(states, entities) {
   const of = (key) => states[entities[key]];
   return {
     mode: known(of("mode"))?.state ?? null,
+    gridHome: onOff(of("grid_home_relay")),
     inverterHome: onOff(of("inverter_home_relay")),
     gridInverter: onOff(of("grid_inverter_relay")),
     gridPresent: onOff(of("grid_present")),
@@ -64,7 +72,8 @@ const decimal = (value, step) =>
 export const kw = (value) => `${decimal(value, 0.1)} кВт`;
 export const hours = (value) => `≈${decimal(value, 0.5)} год`;
 
-const flows = (kilowatts) => kilowatts !== null && Math.abs(kilowatts) > THRESHOLD;
+const flows = (kilowatts, threshold = THRESHOLD) =>
+  kilowatts !== null && Math.abs(kilowatts) > threshold;
 
 // The faster the more power, as in the mockup; in 0.05 s steps, so small
 // changes of the power do not restart the animation
@@ -78,15 +87,20 @@ const wire = (status, kilowatts = null, reverse = false) => ({
 
 export function flowModel(r) {
   const noGrid = r.gridPresent === false;
-  // Without the grid the inverter feeds the home, whatever the relays show
-  const homeFromInv = r.inverterHome === true || noGrid;
-  const homeFromGrid = r.inverterHome === false && !noGrid;
+  // The ATS keeps the home on the grid while the grid's relay is on. Without
+  // the grid the inverter feeds the home, whatever the relays show; an unknown
+  // grid relay tells nothing, the inverter's relay does not stand in for it
+  const homeFromGrid = r.gridHome === true && !noGrid;
+  const homeFromInv = noGrid || (r.gridHome === false && r.inverterHome === true);
   const gridToInv = r.gridInverter === true && !noGrid;
-  // The grid's power beyond what it feeds the home straight
-  let gridToInvKw = r.gridKw;
-  if (homeFromGrid) {
-    gridToInvKw = r.gridKw === null || r.homeKw === null ? null : Math.max(0, r.gridKw - r.homeKw);
-  }
+  // What the home takes from the grid straight: unknown with an unknown relay
+  let homeGridKw = null;
+  if (homeFromGrid) homeGridKw = r.homeKw;
+  else if (r.gridHome === false) homeGridKw = 0;
+  // The inverter's exchange with the grid: "+" it takes, "−" it gives the sun
+  const exchangeKw = r.gridKw === null || homeGridKw === null ? null : r.gridKw - homeGridKw;
+  const exchanging = gridToInv && flows(exchangeKw, EXCHANGE_THRESHOLD);
+  const giving = exchanging && exchangeKw < 0;
 
   // The sensor sees a discharge only once the charge falls; with no grid
   // behind the inverter feeding the home, the battery covers what the sun lacks.
@@ -102,7 +116,7 @@ export function flowModel(r) {
   const sunFlows = r.sunKw > THRESHOLD;
 
   const wires = {
-    gridInv: wire(gridToInv ? (flows(gridToInvKw) ? "flow" : "idle") : "off", gridToInvKw),
+    gridInv: wire(exchanging ? "flow" : gridToInv ? "idle" : "off", exchangeKw, giving),
     gridHome: wire(homeFromGrid ? "flow" : "off", r.homeKw),
     sun: wire(sunFlows ? "flow" : "idle", r.sunKw),
     invHome: wire(homeFromInv ? "flow" : "off", r.homeKw),
@@ -111,6 +125,7 @@ export function flowModel(r) {
 
   let gridLines = [DASH];
   if (noGrid) gridLines = ["немає"];
+  else if (r.gridPresent && r.gridKw < -THRESHOLD) gridLines = [`віддає ${kw(r.gridKw)}`];
   else if (r.gridPresent) gridLines = [flows(r.gridKw) ? kw(r.gridKw) : "є"];
 
   let sunLines = [DASH];
@@ -118,7 +133,7 @@ export function flowModel(r) {
 
   let invLines = [DASH];
   if (homeFromInv) invLines = ["живить дім"];
-  else if (homeFromGrid) invLines = ["у резерві"];
+  else if (homeFromGrid) invLines = ["у резерві", ...(giving ? [`віддає ${kw(exchangeKw)}`] : [])];
 
   const charge = r.charge === null ? DASH : `${Math.round(r.charge)} %`;
   const batLines = [charge + (discharging ? " · віддає" : charging ? " · заряд" : "")];
