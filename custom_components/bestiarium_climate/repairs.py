@@ -23,6 +23,7 @@ from .const import (
     DOMAIN,
     DOMAIN_SWITCH,
     ISSUE_SOCKET_GONE,
+    ISSUE_SWITCH_IS_DEVICE,
 )
 from .devices import device_of_relay
 
@@ -61,10 +62,12 @@ async def async_create_fix_flow(
     issue_id: str,
     data: dict[str, str] | None,
 ) -> RepairsFlow:
-    """Return the fix of the issue: the socket's, or the device relay's."""
+    """Return the fix of the issue: the socket's, the device relay's, or none."""
     if issue_id.startswith(ISSUE_SOCKET_GONE):
         return SocketRepairFlow(data or {})
-    return ThermostatSwitchRepairFlow(data or {})
+    if issue_id.startswith(ISSUE_SWITCH_IS_DEVICE):
+        return ThermostatSwitchRepairFlow(data or {})
+    return StaleRepairFlow()
 
 
 class _GoneRepairFlow(RepairsFlow):
@@ -73,6 +76,17 @@ class _GoneRepairFlow(RepairsFlow):
     def _gone(self, reason: str) -> FlowResult:
         ir.async_delete_issue(self.hass, DOMAIN, self.issue_id)
         return self.async_abort(reason=reason)
+
+
+class StaleRepairFlow(_GoneRepairFlow):
+    """An issue of a kind that no longer exists: nothing to fix, it goes."""
+
+    async def async_step_init(
+        self,
+        user_input: dict[str, Any] | None = None,  # noqa: ARG002
+    ) -> FlowResult:
+        """Delete the issue."""
+        return self._gone("issue_removed")
 
 
 class SocketRepairFlow(_GoneRepairFlow):

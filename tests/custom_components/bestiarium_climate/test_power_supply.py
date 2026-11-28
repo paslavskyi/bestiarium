@@ -11,7 +11,6 @@ it is powers it; its relay off is "No power", no fault.
 import asyncio
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from datetime import timedelta
-from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -23,7 +22,7 @@ from homeassistant.config_entries import (
     ConfigSubentryData,
 )
 from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE
-from homeassistant.core import HomeAssistant, ServiceCall, State, callback
+from homeassistant.core import HomeAssistant, ServiceCall, State
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.script import SCRIPT_MODE_RESTART, Script, script_stack_cv
@@ -46,7 +45,12 @@ from custom_components.bestiarium_climate.devices import (
     power_device,
     power_supply,
 )
-from custom_components.bestiarium_climate.repairs import ThermostatSwitchRepairFlow
+from custom_components.bestiarium_climate.repairs import (
+    SocketRepairFlow,
+    StaleRepairFlow,
+    ThermostatSwitchRepairFlow,
+    async_create_fix_flow,
+)
 
 pytestmark = pytest.mark.usefixtures("enable_custom_integrations")
 
@@ -526,6 +530,49 @@ async def test_a_fix_of_a_gone_thermostat_removes_its_issue(
 
     assert result["type"] == "abort"
     assert ir.async_get(hass).async_get_issue(DOMAIN, "switch_is_device_gone") is None
+
+
+@pytest.mark.parametrize(
+    ("issue_id", "flow"),
+    [
+        ("socket_gone_Heater", SocketRepairFlow),
+        ("switch_is_device_Heater", ThermostatSwitchRepairFlow),
+        ("switch_shared_switch.floor", StaleRepairFlow),
+    ],
+)
+async def test_each_issue_gets_its_own_fix(
+    hass: HomeAssistant, issue_id: str, flow: type
+) -> None:
+    """Review 05: each kind of issue its fix; one of a removed kind none."""
+    data = {"entry_id": "entry", "subentry_id": "Heater"}
+    assert isinstance(await async_create_fix_flow(hass, issue_id, data), flow)
+
+
+async def test_an_issue_of_a_removed_kind_goes(
+    hass: HomeAssistant, setup: Setup
+) -> None:
+    """Review 05: a leftover issue of a removed kind: its fix deletes it."""
+    await setup(_thermostat())
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        "switch_shared_switch.floor",
+        is_fixable=True,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="switch_shared",
+        data={"switch": SWITCH},
+    )
+    assert await async_setup_component(hass, "repairs", {})
+    flows = hass.data["repairs"]["flow_manager"]
+
+    result = await flows.async_init(
+        DOMAIN, context={"issue_id": "switch_shared_switch.floor"}
+    )
+
+    assert result["type"] == "abort"
+    assert (
+        ir.async_get(hass).async_get_issue(DOMAIN, "switch_shared_switch.floor") is None
+    )
 
 
 async def test_a_start_cut_by_the_power_is_no_attempt(
