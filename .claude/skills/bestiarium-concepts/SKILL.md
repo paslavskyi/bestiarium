@@ -18,6 +18,7 @@ Any change in `custom_components/` that:
 | adds or moves a parameter, option, threshold or entity | `docs/concepts/settings-vs-entities.md` |
 | reacts to a device's state, availability or response time | `docs/concepts/stability.md` |
 | adds an entity, attribute, event, service or form field, or removes one | `docs/concepts/necessity.md` |
+| adds a default, a constant, an entity id or a name, or reads a helper, template sensor or mode of the home's configuration | `docs/concepts/installation-independence.md` |
 
 Usually more than one applies. Read all that do before writing the plan.
 
@@ -32,6 +33,8 @@ Ask in this order:
    (entity) or an algorithm parameter (configuration)? (settings vs entities)
 4. Is the new element needed — necessary, the only interface, or a repeated
    building block — or a convenience for the home's configuration? (necessity)
+5. Is a value knowledge of one home, or general for a kind of device?
+   (installation independence)
 
 ## Checklist before committing
 
@@ -56,6 +59,10 @@ Ask in this order:
 - [ ] **Stability:** a problem is confirmed by tolerance and cleared by
   hysteresis; response waits adapt to the device, with a hard limit in the
   red zone; frequently changing details are not recorded; memory is bounded.
+- [ ] **Home:** no entity ids, names of devices, rooms or zones, wiring of
+  the home, dependence on its helpers, template sensors or mode names, or
+  thresholds fitted to its devices — in code or defaults; the home's
+  knowledge comes from the forms, a card's settings or HA's configuration.
 - [ ] **Tests:** each of the above that the change touches has a test; device
   faults are reproduced with the test stand's fault model and a seeded
   generator.
