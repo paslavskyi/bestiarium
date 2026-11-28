@@ -21,9 +21,9 @@ from .layout import (
     DASHBOARD,
     MODE,
     POWER_FLOW_CARD,
+    STAND_ACS,
     STAND_DEVICES,
     STAND_HISENSE,
-    THERMOSTATS,
     UNIVERSAL_THERMOSTATS,
     ZONE_CHECK_SECONDS,
     ZONES,
@@ -115,7 +115,7 @@ def _dashboard(reg: Registry, scripts: list[str]) -> dict[str, Any]:
                 for e in climate
                 if e["entity_id"].startswith("climate.") and e["entity_id"] not in new
             ),
-            THERMOSTATS,
+            STAND_ACS,
             strict=False,
         )
     ]

@@ -26,8 +26,8 @@ from scripts.stand.layout import (
     CLIMATE,
     DASHBOARD,
     SCRIPT_PREFIX,
+    STAND_ACS,
     STAND_DEVICES,
-    THERMOSTATS,
     UNIVERSAL_THERMOSTATS,
 )
 from scripts.stand.scenarios import scenario_scripts
@@ -144,26 +144,16 @@ async def test_stand_setup_is_repeatable(
     ]
     climate = hass.config_entries.async_entries("bestiarium_climate")
     assert len(climate) == 1
-    # Each thermostat runs an air conditioner through its own virtual switch,
-    # whose power socket is the "Allowed" of the AC socket's device (DEV-010)
-    assert (
-        len(climate[0].subentries)
-        == 2 * len(THERMOSTATS) + len(UNIVERSAL_THERMOSTATS) + 1
-    )
-    sockets = [
-        subentry.data["power_socket"]
-        for subentry in climate[0].subentries.values()
-        if subentry.subentry_type == "switch"
-    ]
+    # DEV-019: the universal thermostats and the air conditioner thermostat
+    assert {sub.subentry_type for sub in climate[0].subentries.values()} == {
+        "universal_thermostat",
+        "ac_thermostat",
+    }
+    assert len(climate[0].subentries) == len(STAND_ACS) + len(UNIVERSAL_THERMOSTATS) + 1
     entities = er.async_get(hass)
-    assert all(
-        entities.async_get(socket).platform == DEVICES
-        and entities.async_get(socket).unique_id.endswith("_allowed")
-        for socket in sockets
-    )
     assert climate[0].options["off_interval_seconds"] == 60  # noqa: PLR2004
-    # DEV-011: the heater on its socket, the cloud AC on one template switch,
-    # each read by its socket's power
+    # The heater on its socket; Stand AC 1-3 and the cloud AC each on a
+    # template switch over its IR scripts; each read by its socket's power
     universal = {
         subentry.title: subentry.data
         for subentry in climate[0].subentries.values()
@@ -171,16 +161,25 @@ async def test_stand_setup_is_repeatable(
     }
     assert universal["Stand heater"]["target_switch"] == "switch.mock_heater"
     assert universal["Stand heater"]["power_entity"] == "sensor.mock_heater_power"
-    cloud = universal["Stand cloud AC"]
-    assert cloud["power_entity"] == "sensor.mock_ac_4_power"
-    templates = hass.config_entries.async_entries("template")
-    assert [entry.title for entry in templates] == ["Stand cloud AC switch"]
-    assert entities.async_get(cloud["target_switch"]).config_entry_id == (
-        templates[0].entry_id
-    )
-    assert templates[0].options["turn_on"] == [
-        {"action": f"script.{SCRIPT_PREFIX}ir_ac_4_on"}
+    templates = {
+        entry.title: entry for entry in hass.config_entries.async_entries("template")
+    }
+    assert list(templates) == [
+        *(f"{name} switch" for name, _, _ in STAND_ACS),
+        "Stand cloud AC switch",
     ]
+    for name, socket in (
+        *((n, ac) for n, _, ac in STAND_ACS),
+        ("Stand cloud AC", "ac_4"),
+    ):
+        template = templates[f"{name} switch"]
+        assert universal[name]["power_entity"] == f"sensor.mock_{socket}_power"
+        assert entities.async_get(universal[name]["target_switch"]).config_entry_id == (
+            template.entry_id
+        )
+        assert template.options["turn_on"] == [
+            {"action": f"script.{SCRIPT_PREFIX}ir_{socket}_on"}
+        ]
     # DEV-012: the stand's Hisense on its mock emitter; DEV-013: a second one,
     # once, under the air conditioner thermostat
     (ir_entry,) = hass.config_entries.async_entries("bestiarium_ir")
@@ -364,7 +363,7 @@ class _Registry:
         return "sensor.stand_ac_1_control_state"
 
     def ir_switch(self, thermostat: str) -> str:
-        return f"switch.{thermostat.lower().replace(' ', '_')}_ir"
+        return f"switch.{thermostat.lower().replace(' ', '_')}_switch"
 
 
 def test_reset_leaves_always_on_devices_on() -> None:
@@ -385,7 +384,7 @@ def test_reset_leaves_always_on_devices_on() -> None:
     assert sockets == {
         "switch.mock_cooker",
         "switch.mock_fridge",
-        *(f"switch.mock_{ac}" for _, _, ac in THERMOSTATS),
+        *(f"switch.mock_{ac}" for _, _, ac in STAND_ACS),
         "switch.mock_ac_4",
         "switch.mock_hisense_power",
         "switch.mock_hisense_2_power",
@@ -397,7 +396,7 @@ def test_stand_climate_is_only_the_stand_entry() -> None:
     """The reset and the dashboard touch the stand's climate entry, no other."""
     reg = Registry(
         devices=[
-            {"name": THERMOSTATS[0][0], "config_entries": ["stand"]},
+            {"name": STAND_ACS[0][0], "config_entries": ["stand"]},
             {"name": "Living room", "config_entries": ["home"]},
         ],
         entities=[
@@ -483,7 +482,7 @@ def test_the_stepwise_off_has_its_scenarios() -> None:
     scripts = scenario_scripts(_Registry())
     # DEV-013: and the air conditioner thermostat's socket
     sockets = [
-        *(f"switch.{ac}_allowed" for _, _, ac in THERMOSTATS),
+        *(f"switch.{ac}_allowed" for _, _, ac in STAND_ACS),
         "switch.hisense_2_power_allowed",
     ]
     assert {
@@ -524,12 +523,12 @@ async def test_the_switch_glitch_picks_the_ac_whose_switch_is_on(
         s for s in scripts["climate_switch_glitch"]["sequence"] if "variables" in s
     ]
     hass.states.async_set("number.mock_ac_1_mock_power", "1200.0")
-    hass.states.async_set("switch.stand_ac_1_ir", "off")
-    hass.states.async_set("switch.stand_ac_2_ir", "on")
+    hass.states.async_set("switch.stand_ac_1_switch", "off")
+    hass.states.async_set("switch.stand_ac_2_switch", "on")
     ac = Template(variables["variables"]["ac"], hass).async_render()
     assert ac == "number.mock_ac_2_mock_power"
 
-    hass.states.async_set("switch.stand_ac_2_ir", "off")
+    hass.states.async_set("switch.stand_ac_2_switch", "off")
     assert Template(variables["variables"]["ac"], hass).async_render() == ""
 
 
@@ -593,17 +592,16 @@ def test_the_universal_thermostats_have_their_scenarios() -> None:
     }
     coexistence = _modes(scripts["climate_coexistence"]["sequence"])
     assert coexistence == {
-        "heat": {"climate.stand_ac_1", "climate.stand_ac_2"},
-        "auto": {"climate.stand_heater"},
+        "auto": {"climate.stand_ac_1", "climate.stand_ac_2", "climate.stand_heater"}
     }
 
 
-def test_old_scenarios_heat_only_the_virtual_thermostats() -> None:
-    """The manual mode of a universal one is "heat": the old scenarios leave them."""
+def test_the_queue_scenarios_heat_stand_ac_1_to_3_in_auto() -> None:
+    """DEV-019: Stand AC 1-3 are universal: their scenarios heat them in auto."""
     scripts = scenario_scripts(_Registry())
     for name in ("climate_zones", "climate_rotation", "thermostats_dead_switch"):
-        assert _modes(scripts[name]["sequence"])["heat"] == {
-            f"climate.stand_ac_{n}" for n in (1, 2, 3)
+        assert _modes(scripts[name]["sequence"]) == {
+            "auto": {f"climate.stand_ac_{n}" for n in (1, 2, 3)}
         }
 
 
