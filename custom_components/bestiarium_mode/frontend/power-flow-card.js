@@ -2,7 +2,7 @@
 // It builds its scheme once and on each update of HA only switches classes,
 // a speed and texts; the dots run by a CSS animation, no JS per frame.
 
-import { DEFAULTS, KEYS, flowModel, layoutFor, readings, skeleton } from "./power-flow-model.js";
+import { DEFAULTS, KEYS, flowModel, layoutFor, readings, skeleton, tapHint } from "./power-flow-model.js";
 
 // Before the card has a width, the scheme of the mockup
 const WIDE_UNTIL_SEEN = Infinity;
@@ -98,9 +98,8 @@ class BestiariumPowerFlowCard extends HTMLElement {
   }
 
   _link() {
-    const path = this._config.navigation_path;
-    this._card.classList.toggle("link", Boolean(path));
-    this._card.querySelector(".title span").textContent = path ? "дотик — екран «Живлення»" : "";
+    this._card.classList.toggle("link", Boolean(this._config.navigation_path));
+    this._card.querySelector(".title span").textContent = tapHint(this._config);
   }
 
   _navigate() {

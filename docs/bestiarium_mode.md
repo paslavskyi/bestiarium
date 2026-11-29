@@ -331,7 +331,8 @@ A Lovelace card, `custom:bestiarium-power-flow-card` (DEV-014, FEAT-045):
 where the home is fed from now — the grid straight to the home, through the
 inverter, the sun, the battery. Five nodes (Мережа, Сонце, Інвертор, Дім,
 Батарея), five wires, the mode's name above the scheme ("… · світла немає"
-without the grid); a tap opens `navigation_path` when it is set.
+without the grid); a tap opens `navigation_path` when it is set, with a hint
+by the title.
 
 **Why in Mode.** The power modes are Mode's subject, and Mode is always set up
 in the home. `async_setup` (the integration's, not an entry's) serves the
@@ -381,8 +382,16 @@ variables (`--primary-color`, `--card-background-color`,
 `--primary-text-color`, `--secondary-text-color`, `--state-icon-color`,
 `--state-light-active-color`, `--slider-track-color`).
 
-**Configuration.** Every entity has a default — the owner's home — and
-`entities` overrides any of them (an unknown key is an error):
+**Configuration.**
+
+| Key | Default | Note |
+|---|---|---|
+| `navigation_path` | none | the page a tap opens; without it a tap does nothing and there is no hint |
+| `navigation_hint` | «дотик — детальніше» | the hint by the title while `navigation_path` is set (DEV-020); `""` hides it, the tap stays; hidden on a narrow card |
+| `entities` | below | the entities the card reads |
+
+Every entity has a default — the owner's home — and `entities` overrides any
+of them (an unknown key is an error):
 
 | Key | Default | Note |
 |---|---|---|
@@ -454,6 +463,7 @@ and elsewhere, to open that screen on a tap:
 ```yaml
 type: custom:bestiarium-power-flow-card
 navigation_path: /<dashboard>/<the power screen>
+navigation_hint: дотик — екран «Живлення»
 ```
 
 ---
