@@ -11,6 +11,7 @@ import {
   layoutFor,
   readings,
   skeleton,
+  tapHint,
 } from "../../custom_components/bestiarium_mode/frontend/power-flow-model.js";
 
 // A calm home: the three relays on, the grid there, nothing flowing
@@ -434,3 +435,22 @@ for (const [layout, viewBox] of [
     }
   });
 }
+
+const PATH = "/dashboard-power/engineering";
+
+test("DEV-020 criterion 1: a card's own hint is the hint of its tap", () => {
+  assert.equal(tapHint({ navigation_path: PATH, navigation_hint: "дотик — електрика" }), "дотик — електрика");
+});
+
+test("DEV-020 criterion 2: a tap without a hint has a neutral hint", () => {
+  assert.equal(tapHint({ navigation_path: PATH }), "дотик — детальніше");
+});
+
+test("DEV-020 criterion 3: no tap, no hint, whatever the card's hint", () => {
+  assert.equal(tapHint({}), "");
+  assert.equal(tapHint({ navigation_hint: "дотик — електрика" }), "");
+});
+
+test("an empty hint hides the hint of a tap", () => {
+  assert.equal(tapHint({ navigation_path: PATH, navigation_hint: "" }), "");
+});

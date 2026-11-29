@@ -153,6 +153,10 @@ export function flowModel(r) {
   };
 }
 
+// The hint by the title: a card's own text for its tap, nothing without a tap
+export const tapHint = ({ navigation_path, navigation_hint }) =>
+  navigation_path ? (navigation_hint ?? "дотик — детальніше") : "";
+
 // The wide scheme's values (14 of 900 units) are 11 px from a card this wide
 const WIDE_FROM_PX = 760;
 
