@@ -34,7 +34,6 @@ from custom_components.bestiarium_climate.const import (
     DOMAIN,
     EVENT_DEVICE_ROTATED_IN,
     START_STEP_SECONDS,
-    SUBENTRY_TYPE_THERMOSTAT,
     SUBENTRY_TYPE_UNIVERSAL,
     ClimateMode,
     Zone,
@@ -82,14 +81,12 @@ class Floors:
         settle: bool = True,
         heater_power: float | None = None,
         min_working_minutes: int = 10,
-        universal: frozenset[str] = frozenset(),
         power: dict[str, str] | None = None,
     ) -> None:
         """
-        Set up the entry: three thermostats heating to 21 °C.
+        Set up the entry: three universal thermostats in auto to 21 °C.
 
-        The `universal` floors are universal thermostats in auto, `power`
-        gives their power sensors.
+        `power` gives their power sensors.
         """
         for floor in FLOORS:
             self.hass.states.async_set(f"switch.{floor}", STATE_OFF)
@@ -128,9 +125,7 @@ class Floors:
             subentries_data=[
                 ConfigSubentryData(
                     subentry_id=floor,
-                    subentry_type=SUBENTRY_TYPE_UNIVERSAL
-                    if floor in universal
-                    else SUBENTRY_TYPE_THERMOSTAT,
+                    subentry_type=SUBENTRY_TYPE_UNIVERSAL,
                     title=floor.title(),
                     unique_id=None,
                     data={
@@ -174,7 +169,7 @@ class Floors:
                 "set_hvac_mode",
                 {
                     "entity_id": self.climate(floor),
-                    "hvac_mode": "auto" if floor in universal else "heat",
+                    "hvac_mode": "auto",
                 },
                 blocking=True,
             )
@@ -315,7 +310,7 @@ async def test_no_temperature_is_out_of_rotation(floors: Floors) -> None:
     floors.hass.states.async_set(f"sensor.{first}_temperature", "18")
     await floors.tick(2 * MINUTE)
     assert floors.state(first) == "normal"
-    assert floors.hass.states.get(floors.climate(first)).state == "heat"
+    assert floors.hass.states.get(floors.climate(first)).state == "auto"
 
 
 async def test_capacity_entity_applies_at_once(floors: Floors) -> None:
@@ -379,20 +374,6 @@ async def test_deferral_survives_a_restart(floors: Floors) -> None:
     assert floors.calls.count(("turn_on", "floor_1")) == calls
 
 
-async def test_virtual_switch_without_power_data_is_unavailable(
-    hass: HomeAssistant, climate_entry_with_switch: MockConfigEntry
-) -> None:
-    """B3: no power reading — the virtual switch is unavailable, not off."""
-    await hass.config_entries.async_setup(climate_entry_with_switch.entry_id)
-    await hass.async_block_till_done()
-    switch = hass.states.async_all("switch")[0].entity_id
-    assert hass.states.get(switch).state == STATE_UNAVAILABLE
-
-    hass.states.async_set("sensor.power", "1500")
-    await hass.async_block_till_done()
-    assert hass.states.get(switch).state == STATE_ON
-
-
 async def test_attempts_are_one_a_cycle(floors: Floors) -> None:
     """A thermostat's changes run cycles in between: they count no attempt."""
     floors.stuck.add("floor_1")
@@ -401,7 +382,7 @@ async def test_attempts_are_one_a_cycle(floors: Floors) -> None:
         await floors.hass.services.async_call(
             "climate",
             "set_hvac_mode",
-            {"entity_id": floors.climate("floor_1"), "hvac_mode": "heat"},
+            {"entity_id": floors.climate("floor_1"), "hvac_mode": "auto"},
             blocking=True,
         )
     await floors.tick(2 * MINUTE)
@@ -441,7 +422,7 @@ async def test_back_to_heat_waits_for_the_pause(floors: Floors) -> None:
     await floors.setup(capacity=3)
     assert floors.on() == set(FLOORS)
 
-    for hvac_mode in ("off", "heat"):
+    for hvac_mode in ("off", "auto"):
         await floors.hass.services.async_call(
             "climate",
             "set_hvac_mode",
@@ -546,7 +527,7 @@ async def test_pause_and_no_data_start_nothing(floors: Floors) -> None:
         await _hvac(floors, "floor_1", "off")
         await floors.tick(MINUTE)
         assert floors.on() == {"floor_2"}, zone
-        await _hvac(floors, "floor_1", "heat")
+        await _hvac(floors, "floor_1", "auto")
         await floors.tick(MINUTE)
         assert floors.on() == {"floor_2"}, zone
 
@@ -655,7 +636,7 @@ async def test_kept_attempts_count_on_after_a_restart(hass: HomeAssistant) -> No
     entry = MockConfigEntry(domain=DOMAIN, minor_version=2, data={})
     subentry = _make_subentry(
         "floor_1",
-        SUBENTRY_TYPE_THERMOSTAT,
+        SUBENTRY_TYPE_UNIVERSAL,
         "Floor_1",
         {"temperature_sensor": "sensor.t", "target_switch": "switch.floor_1"},
     )
@@ -1086,7 +1067,7 @@ async def test_not_responding_ends_only_with_a_command_carried_out(
     assert floors.state("floor_1") == "unresponsive"
 
     floors.stuck.clear()
-    await _hvac(floors, "floor_1", "heat")
+    await _hvac(floors, "floor_1", "auto")
     await floors.tick(5 * MINUTE)
     assert "floor_1" in floors.on()
     assert floors.state("floor_1") == "normal"
@@ -1115,7 +1096,7 @@ async def test_an_overtaken_command_that_ends_late_changes_nothing(
     floors.before["floor_1"] = ignores_its_cancel
     setup = floors.hass.async_create_task(floors.setup())
     await on_started.wait()
-    for hvac_mode in ("off", "heat"):
+    for hvac_mode in ("off", "auto"):
         await floors.hass.services.async_call(
             "climate",
             "set_hvac_mode",
@@ -1162,7 +1143,7 @@ async def test_a_hung_start_interrupted_goes_on_counting(floors: Floors) -> None
     for attempt in (1, 2):
         assert first().count(("turn_on", "floor_1")) == attempt
         assert first()[-1] == ("turn_on", "floor_1")
-        for hvac_mode in ("off", "heat"):
+        for hvac_mode in ("off", "auto"):
             await floors.hass.services.async_call(
                 "climate",
                 "set_hvac_mode",
@@ -1209,7 +1190,7 @@ async def test_a_hung_command_frees_its_place_in_the_same_cycle(
     await floors.hass.services.async_call(
         "climate",
         "set_hvac_mode",
-        {"entity_id": floors.climate("floor_3"), "hvac_mode": "heat"},
+        {"entity_id": floors.climate("floor_3"), "hvac_mode": "auto"},
     )
     await _turns()
 
@@ -1362,7 +1343,7 @@ async def test_the_pause_starts_when_climate_turns_it_off(floors: Floors) -> Non
     floors.hass.config_entries.async_update_entry(
         floors.entry, options={"off_interval_seconds": MINUTE}
     )
-    floors.stuck.add("floor_2")  # its "off" shows late, as a virtual switch
+    floors.stuck.add("floor_2")  # its "off" shows late, as a switch read by power
     await floors.tick(2 * MINUTE)
     assert ("turn_off", "floor_2") in floors.calls
     assert "floor_2" in floors.on()
@@ -1458,7 +1439,7 @@ async def test_a_start_after_a_failed_one_is_under_way(
             }
         },
     }
-    floors.stuck.add("floor_1")  # its "on" shows later, as a virtual switch
+    floors.stuck.add("floor_1")  # its "on" shows later, as a switch read by power
     await floors.setup(zones=True, settle=False)
     assert ("turn_on", "floor_1") in floors.calls
 
@@ -1539,7 +1520,7 @@ async def test_a_start_cut_short_pauses(floors: Floors) -> None:
     for floor in ("floor_2", "floor_3"):
         await _hvac(floors, floor, "off")
     floors.stuck.clear()
-    for hvac_mode in ("off", "heat"):
+    for hvac_mode in ("off", "auto"):
         await _hvac(floors, "floor_1", hvac_mode)
     starts = floors.calls.count(("turn_on", "floor_1"))
 
@@ -1745,17 +1726,16 @@ async def test_a_waiting_heater_starts_the_step_after_it_fits(
 async def test_an_idling_heater_frees_only_what_it_draws(floors: Floors) -> None:
     """I7: the running one draws 300 W of its 2000: it frees 300; none starts into red."""
     floors.hass.states.async_set("sensor.floor_1_power", "300")
-    with patch(
-        "custom_components.bestiarium_climate.devices.power_entity",
-        lambda _hass, switch: "sensor.floor_1_power"
-        if switch == "switch.floor_1"
-        else None,
-    ):
-        await floors.setup(capacity=1, zones=True, min_working_minutes=1)
-        await _hvac(floors, "floor_3", "off")
-        # 4000 - 300 + 2000 > 4500; with its expected 2000 freed it would fit
-        floors.load(4000)
-        await floors.tick(3 * MINUTE)
+    await floors.setup(
+        capacity=1,
+        zones=True,
+        min_working_minutes=1,
+        power={"floor_1": "sensor.floor_1_power"},
+    )
+    await _hvac(floors, "floor_3", "off")
+    # 4000 - 300 + 2000 > 4500; with its expected 2000 freed it would fit
+    floors.load(4000)
+    await floors.tick(3 * MINUTE)
 
     assert ("turn_on", "floor_2") not in floors.calls
     assert ("turn_off", "floor_1") not in floors.calls

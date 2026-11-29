@@ -4,7 +4,7 @@ A switch's on/off read from a power sensor.
 On at or above the minimum power; on stays on down to the minimum minus the
 hysteresis. A change is shown only after it has lasted the delay; no power
 data (unavailable, unknown, not a number) only after the tolerance, and data
-back at once. The virtual switch and the universal thermostat read this way.
+back at once. The universal and the air conditioner thermostats read this way.
 """
 
 from __future__ import annotations

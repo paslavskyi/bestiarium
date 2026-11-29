@@ -17,7 +17,6 @@ from homeassistant.config_entries import (
     SubentryFlowResult,
 )
 from homeassistant.core import callback
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import selector
 
@@ -28,16 +27,13 @@ from .const import (
     CONF_AIR_CONDITIONER,
     CONF_CAPACITY,
     CONF_COLD_TOLERANCE,
-    CONF_COOLING_ACTION,
     CONF_HEATER_POWER,
-    CONF_HEATING_ACTION,
     CONF_HOT_TOLERANCE,
     CONF_MAX_TEMP,
     CONF_MIN_CYCLE_DURATION,
     CONF_MIN_POWER,
     CONF_MIN_TEMP,
     CONF_MIN_WORKING_TIME,
-    CONF_OFF_ACTION,
     CONF_POWER_DELAY,
     CONF_POWER_ENTITY,
     CONF_POWER_HYSTERESIS,
@@ -46,7 +42,6 @@ from .const import (
     CONF_PRESETS,
     CONF_RECOVERY_TIMEOUT,
     CONF_SETPOINT_MARGIN,
-    CONF_SWITCH_NAME,
     CONF_TARGET_SWITCH,
     CONF_TEMPERATURE_SENSOR,
     CONF_THERMOSTAT_MODE,
@@ -66,19 +61,13 @@ from .const import (
     DOMAIN_SWITCH,
     PRESET_KEYS,
     SUBENTRY_TYPE_AC,
-    SUBENTRY_TYPE_SWITCH,
-    SUBENTRY_TYPE_THERMOSTAT,
     SUBENTRY_TYPE_UNIVERSAL,
+    THERMOSTAT_TYPES,
     ClimateMode,
     ControlSettings,
 )
 from .devices import device_of_relay
-from .switch import (
-    ACTION_OF_MODE,
-    ACTIONS,
-    async_validate_actions,
-    thermostats_of,
-)
+from .switch_source import controlled_entity
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -103,25 +92,6 @@ def _dict_to_timedelta(data: dict[str, int]) -> dict[str, int]:
         "hours": data.get("hours", 0),
         "minutes": data.get("minutes", 0),
         "seconds": data.get("seconds", 0),
-    }
-
-
-def actions_schema(saved: Mapping[str, Any]) -> dict[vol.Marker, Any]:
-    """
-    Return the action fields of a virtual switch.
-
-    Heating and cooling are suggested, not defaults: one cleared in the form goes.
-    """
-    return {
-        **{
-            vol.Optional(
-                key, description={"suggested_value": saved.get(key)}
-            ): selector.ActionSelector()
-            for key in (CONF_HEATING_ACTION, CONF_COOLING_ACTION)
-        },
-        vol.Required(CONF_OFF_ACTION, default=saved.get(CONF_OFF_ACTION)): (
-            selector.ActionSelector()
-        ),
     }
 
 
@@ -167,73 +137,44 @@ def power_schema(
     }
 
 
-def virtual_switches(hass: HomeAssistant) -> list[str]:
-    """Return the virtual switches of Climate: they have their own power."""
-    return [
-        entity.entity_id
-        for entity in er.async_get(hass).entities.values()
-        if entity.platform == DOMAIN and entity.domain == DOMAIN_SWITCH
-    ]
-
-
-def socket_schema(
-    hass: HomeAssistant, saved: Mapping[str, Any]
-) -> dict[vol.Marker, Any]:
-    """
-    Return the socket field of a virtual switch: optional, suggested, not a default.
-
-    Any switch but the virtual switches of Climate: they power nothing.
-    """
+def socket_schema(saved: Mapping[str, Any]) -> dict[vol.Marker, Any]:
+    """Return the socket field: optional, suggested, not a default."""
     return {
         vol.Optional(
             CONF_POWER_SOCKET,
             description={"suggested_value": saved.get(CONF_POWER_SOCKET)},
-        ): selector.EntitySelector(
-            selector.EntitySelectorConfig(
-                domain=DOMAIN_SWITCH, exclude_entities=virtual_switches(hass)
-            )
-        )
+        ): selector.EntitySelector(selector.EntitySelectorConfig(domain=DOMAIN_SWITCH))
     }
 
 
+def thermostats_of(
+    hass: HomeAssistant, entity_id: str, *, besides: str | None = None
+) -> list[ConfigSubentry]:
+    """Return the thermostats (of any climate entry) that control the entity."""
+    return [
+        subentry
+        for entry in hass.config_entries.async_entries(DOMAIN)
+        for subentry in entry.subentries.values()
+        if subentry.subentry_type in THERMOSTAT_TYPES
+        and controlled_entity(subentry.data) == entity_id
+        and subentry.subentry_id != besides
+    ]
+
+
 def switch_error(
-    hass: HomeAssistant, switch: str, mode: ClimateMode, *, besides: str | None
+    hass: HomeAssistant, switch: str, *, besides: str | None
 ) -> str | None:
     """
-    Return why the switch cannot serve a thermostat of the mode, or None.
+    Return why the switch cannot serve a thermostat, or None.
 
-    One switch, one thermostat (any switch); one relay, one integration (not
-    a Bestiarium Devices relay); a virtual switch needs the action of the
-    thermostat's mode.
+    One switch, one thermostat; one relay, one integration (not a Bestiarium
+    Devices relay).
     """
     if thermostats_of(hass, switch, besides=besides):
         return "switch_taken"
     if device_of_relay(hass, switch):
         return "switch_is_device"
-    entity = er.async_get(hass).async_get(switch)
-    if entity is None or entity.platform != DOMAIN:
-        return None
-    for entry in hass.config_entries.async_entries(DOMAIN):
-        subentry = entry.subentries.get(entity.unique_id)
-        if subentry and not subentry.data.get(ACTION_OF_MODE[mode]):
-            return "switch_has_no_action"
     return None
-
-
-async def async_action_errors(
-    hass: HomeAssistant, user_input: dict[str, Any]
-) -> dict[str, str]:
-    """Return the errors of the actions: heating or cooling, each valid as a script."""
-    errors: dict[str, str] = {}
-    if not (user_input.get(CONF_HEATING_ACTION) or user_input.get(CONF_COOLING_ACTION)):
-        errors["base"] = "heating_or_cooling_required"
-    for key in ACTIONS:
-        if user_input.get(key):
-            try:
-                await async_validate_actions(hass, user_input[key])
-            except (vol.Invalid, HomeAssistantError):
-                errors[key] = "invalid_action"
-    return errors
 
 
 class BestiariumClimateFlowHandler(ConfigFlow, domain=DOMAIN):
@@ -373,127 +314,17 @@ class BestiariumClimateFlowHandler(ConfigFlow, domain=DOMAIN):
     ) -> dict[str, type[ConfigSubentryFlow]]:
         """Return subentry types supported by this integration."""
         return {
-            SUBENTRY_TYPE_SWITCH: SwitchSubentryFlowHandler,
-            SUBENTRY_TYPE_THERMOSTAT: ThermostatSubentryFlowHandler,
             SUBENTRY_TYPE_UNIVERSAL: UniversalThermostatSubentryFlowHandler,
             SUBENTRY_TYPE_AC: AirConditionerThermostatSubentryFlowHandler,
         }
 
 
-class SwitchSubentryFlowHandler(ConfigSubentryFlow):
-    """Subentry flow for virtual switch."""
+class UniversalThermostatSubentryFlowHandler(ConfigSubentryFlow):
+    """
+    Subentry flow of a universal thermostat: basic, power, presets.
 
-    async def async_step_user(
-        self,
-        user_input: dict[str, Any] | None = None,
-    ) -> SubentryFlowResult:
-        """Handle adding or editing a switch subentry."""
-        errors: dict[str, str] = {}
-        subentry = self._get_reconfigure_subentry() if self.source != "user" else None
-
-        if user_input is not None:
-            name = (user_input.get(CONF_SWITCH_NAME) or "").strip()
-            if not name:
-                errors[CONF_SWITCH_NAME] = "name_required"
-
-            errors.update(await async_action_errors(self.hass, user_input))
-            if subentry:
-                errors.update(self._actions_needed(subentry, user_input))
-
-            if not user_input.get(CONF_OFF_ACTION):
-                errors[CONF_OFF_ACTION] = "required"
-
-            if not user_input.get(CONF_POWER_ENTITY):
-                errors[CONF_POWER_ENTITY] = "required"
-
-            min_power = user_input.get(CONF_MIN_POWER)
-            if min_power is None:
-                errors[CONF_MIN_POWER] = "required"
-            elif not isinstance(min_power, (int, float)):
-                try:
-                    float(min_power)
-                except (TypeError, ValueError):
-                    errors[CONF_MIN_POWER] = "invalid_min_power"
-
-            if not errors:
-                data: dict[str, Any] = {
-                    CONF_SWITCH_NAME: name,
-                    CONF_POWER_ENTITY: user_input[CONF_POWER_ENTITY],
-                    CONF_MIN_POWER: float(user_input[CONF_MIN_POWER]),
-                    CONF_POWER_HYSTERESIS: int(user_input[CONF_POWER_HYSTERESIS]),
-                    CONF_POWER_DELAY: int(user_input[CONF_POWER_DELAY]),
-                    CONF_POWER_TOLERANCE: int(user_input[CONF_POWER_TOLERANCE]),
-                }
-                for key in (*ACTIONS, CONF_POWER_SOCKET):
-                    if user_input.get(key):
-                        data[key] = user_input[key]
-
-                if subentry is None:
-                    return self.async_create_entry(title=name, data=data)
-                return self.async_update_and_abort(
-                    self._get_entry(),
-                    subentry,
-                    data=data,
-                    title=name,
-                    reason="reconfigure_successful",
-                )
-
-        saved = subentry.data if subentry else {}
-        schema_dict: dict[vol.Marker, Any] = {
-            vol.Required(
-                CONF_SWITCH_NAME,
-                default=subentry.title if subentry else "",
-            ): selector.TextSelector(
-                selector.TextSelectorConfig(type=selector.TextSelectorType.TEXT),
-            ),
-            vol.Required(
-                CONF_POWER_ENTITY,
-                default=saved.get(CONF_POWER_ENTITY),
-            ): selector.EntitySelector(
-                selector.EntitySelectorConfig(
-                    domain=DOMAIN_SENSOR,
-                    device_class=DEVICE_CLASS_POWER,
-                ),
-            ),
-            **power_schema(saved, min_power=0.0),
-            **socket_schema(self.hass, saved),
-            **actions_schema(saved),
-        }
-
-        return self.async_show_form(
-            step_id="user",
-            data_schema=vol.Schema(schema_dict),
-            errors=errors,
-        )
-
-    def _actions_needed(
-        self, subentry: ConfigSubentry, user_input: dict[str, Any]
-    ) -> dict[str, str]:
-        """Return an error for an action a thermostat of this switch needs."""
-        switch = er.async_get(self.hass).async_get_entity_id(
-            DOMAIN_SWITCH, DOMAIN, subentry.subentry_id
-        )
-        if switch is None:
-            return {}
-        return {
-            ACTION_OF_MODE[mode]: "needed_by_thermostat"
-            for mode in {
-                ClimateMode(t.data.get(CONF_THERMOSTAT_MODE, ClimateMode.HEATING))
-                for t in thermostats_of(self.hass, switch)
-            }
-            if not user_input.get(ACTION_OF_MODE[mode])
-        }
-
-    async def async_step_reconfigure(
-        self,
-        user_input: dict[str, Any] | None = None,
-    ) -> SubentryFlowResult:
-        """Handle reconfiguring an existing switch subentry."""
-        return await self.async_step_user(user_input)
-
-
-class ThermostatSubentryFlowHandler(ConfigSubentryFlow):
-    """Subentry flow for virtual thermostat (two-step)."""
+    Any switch, read by its power sensor if it has one, else by its own state.
+    """
 
     def __init__(self) -> None:
         """Initialize the flow."""
@@ -511,10 +342,9 @@ class ThermostatSubentryFlowHandler(ConfigSubentryFlow):
         """Return an error if the switch cannot serve this thermostat."""
         device = device_of_relay(self.hass, user_input[CONF_TARGET_SWITCH])
         self._device_name = device.title if device else ""
-        mode = ClimateMode(user_input.get(CONF_THERMOSTAT_MODE, ClimateMode.HEATING))
         besides = None if self._is_new else self._get_reconfigure_subentry().subentry_id
         if error := switch_error(
-            self.hass, user_input[CONF_TARGET_SWITCH], mode, besides=besides
+            self.hass, user_input[CONF_TARGET_SWITCH], besides=besides
         ):
             return {CONF_TARGET_SWITCH: error}
         return {}
@@ -555,7 +385,7 @@ class ThermostatSubentryFlowHandler(ConfigSubentryFlow):
                 # An optional field cleared in the form goes
                 self._options.pop(CONF_HEATER_POWER, None)
                 self._options.update(user_input)
-                return await self._async_after_basic()
+                return await self.async_step_power()
 
         subentry = self._get_reconfigure_subentry() if self.source != "user" else None
         name_default = self._options.get(CONF_THERMOSTAT_NAME) or (
@@ -698,7 +528,9 @@ class ThermostatSubentryFlowHandler(ConfigSubentryFlow):
             vol.Required(
                 CONF_TARGET_SWITCH,
                 default=target_switch_default,
-            ): self._switch_selector(),
+            ): selector.EntitySelector(
+                selector.EntitySelectorConfig(domain=DOMAIN_SWITCH)
+            ),
             vol.Required(
                 CONF_THERMOSTAT_MODE,
                 default=thermo_mode_default,
@@ -716,16 +548,6 @@ class ThermostatSubentryFlowHandler(ConfigSubentryFlow):
                 ),
             ),
         }
-
-    def _switch_selector(self) -> selector.EntitySelector:
-        """Return the selector of the switch: any switch."""
-        return selector.EntitySelector(
-            selector.EntitySelectorConfig(domain=DOMAIN_SWITCH)
-        )
-
-    async def _async_after_basic(self) -> SubentryFlowResult:
-        """Go on after the basic step: the presets."""
-        return await self.async_step_presets()
 
     async def async_step_presets(
         self,
@@ -778,27 +600,6 @@ class ThermostatSubentryFlowHandler(ConfigSubentryFlow):
             data_schema=vol.Schema(schema_dict),
             errors={},
         )
-
-
-class UniversalThermostatSubentryFlowHandler(ThermostatSubentryFlowHandler):
-    """
-    Subentry flow of a universal thermostat: basic, power, presets.
-
-    Any switch but the virtual switches of Climate, read by its power sensor
-    if it has one, else by its own state.
-    """
-
-    def _switch_selector(self) -> selector.EntitySelector:
-        """Return the selector of the switch: not a virtual switch of Climate."""
-        return selector.EntitySelector(
-            selector.EntitySelectorConfig(
-                domain=DOMAIN_SWITCH, exclude_entities=virtual_switches(self.hass)
-            )
-        )
-
-    async def _async_after_basic(self) -> SubentryFlowResult:
-        """Go on after the basic step: the power sensor."""
-        return await self.async_step_power()
 
     async def async_step_power(
         self,
@@ -959,7 +760,7 @@ class AirConditionerThermostatSubentryFlowHandler(
                     **power_schema(
                         self._options, min_power=DEFAULT_UNIVERSAL_MIN_POWER
                     ),
-                    **socket_schema(self.hass, self._options),
+                    **socket_schema(self._options),
                 }
             ),
         )

@@ -25,10 +25,7 @@
       }
     },
     "error": {
-      "invalid_capacity": "Capacity must be between 0 and 100",
-      "name_required": "Name is required",
-      "required": "This field is required",
-      "invalid_min_power": "Minimum power must be a number"
+      "invalid_capacity": "Capacity must be between 0 and 100"
     },
     "abort": {
       "reconfigure_successful": "Reconfiguration successful"
@@ -75,131 +72,6 @@
     }
   },
   "config_subentries": {
-    "switch": {
-      "entry_type": "Virtual Switch",
-      "initiate_flow": {
-        "user": "Add virtual switch",
-        "reconfigure": "Reconfigure virtual switch"
-      },
-      "step": {
-        "user": {
-          "title": "Add Virtual Switch",
-          "description": "A switch for a thermostat: its actions run as Home Assistant scripts (sequences, conditions, delays). Heating or cooling comes from the thermostats that control it. Its state is read from the power sensor.",
-          "data": {
-            "name": "Name",
-            "heating_action": "Heating action",
-            "cooling_action": "Cooling action",
-            "off_action": "Off action",
-            "power_entity": "Power sensor",
-            "min_power": "Minimum power (W) to treat device as on",
-            "power_hysteresis_percent": "Hysteresis (%)",
-            "power_delay_seconds": "Delay (s)",
-            "power_tolerance_seconds": "Power tolerance (s)",
-            "power_socket": "Power socket"
-          },
-          "data_description": {
-            "name": "Friendly name for this switch",
-            "heating_action": "Runs on \"on\" when the thermostats of this switch heat (or without a thermostat)",
-            "cooling_action": "Runs on \"on\" when the thermostats of this switch cool",
-            "off_action": "Action to run when switch is turned off",
-            "power_entity": "Sensor that measures device power (W)",
-            "min_power": "At or above this power the switch is on",
-            "power_hysteresis_percent": "On goes to off only below the minimum power minus this share of it",
-            "power_delay_seconds": "A change of the state (and no power data) is shown only after it has lasted this long",
-            "power_tolerance_seconds": "No power data is shown (the switch unavailable) only after this long",
-            "power_socket": "Optional. The thermostat turns it off (never on) when the device goes on running despite its \"off\"s. Recommended: the \"Allowed\" switch of the device's Bestiarium Devices entry. Its relay is not recommended: the Devices balancer may turn it back on, and then the device is turned off again about every 20 minutes, with events. While the socket is off the thermostat shows \"No power\"."
-          }
-        },
-        "reconfigure": {
-          "title": "Reconfigure Virtual Switch",
-          "data": {
-            "name": "Name",
-            "heating_action": "Heating action",
-            "cooling_action": "Cooling action",
-            "off_action": "Off action",
-            "power_entity": "Power sensor",
-            "min_power": "Minimum power (W) to treat device as on",
-            "power_hysteresis_percent": "Hysteresis (%)",
-            "power_delay_seconds": "Delay (s)",
-            "power_tolerance_seconds": "Power tolerance (s)",
-            "power_socket": "Power socket"
-          },
-          "data_description": {
-            "power_socket": "Optional. The thermostat turns it off (never on) when the device goes on running despite its \"off\"s. Recommended: the \"Allowed\" switch of the device's Bestiarium Devices entry. Its relay is not recommended: the Devices balancer may turn it back on, and then the device is turned off again about every 20 minutes, with events. While the socket is off the thermostat shows \"No power\"."
-          }
-        }
-      },
-      "error": {
-        "name_required": "Name is required",
-        "required": "This field is required",
-        "invalid_min_power": "Minimum power must be a number",
-        "heating_or_cooling_required": "Give a heating or a cooling action",
-        "invalid_action": "The action is not valid",
-        "needed_by_thermostat": "A thermostat of this switch needs this action"
-      },
-      "abort": {
-        "reconfigure_successful": "Reconfiguration successful"
-      }
-    },
-    "thermostat": {
-      "entry_type": "Virtual Thermostat",
-      "initiate_flow": {
-        "user": "Add virtual thermostat",
-        "reconfigure": "Reconfigure virtual thermostat"
-      },
-      "step": {
-        "basic": {
-          "title": "Thermostat Settings",
-          "description": "Configure the temperature sensor, target switch, and tolerances.",
-          "data": {
-            "name": "Name",
-            "temperature_sensor": "Temperature sensor",
-            "target_switch": "Target switch",
-            "thermostat_mode": "Heating or cooling",
-            "cold_tolerance": "Cold tolerance (°C)",
-            "hot_tolerance": "Hot tolerance (°C)",
-            "min_cycle_duration": "Minimum cycle duration",
-            "min_temp": "Minimum temperature",
-            "max_temp": "Maximum temperature",
-            "heater_power": "Heater power"
-          },
-          "data_description": {
-            "name": "Friendly name for this thermostat",
-            "temperature_sensor": "Sensor that provides current temperature",
-            "target_switch": "Switch entity to control (any switch in Home Assistant)",
-            "thermostat_mode": "Whether this thermostat controls heating or cooling",
-            "cold_tolerance": "Temperature band below target before turning on",
-            "hot_tolerance": "Temperature band above target before turning off",
-            "min_cycle_duration": "Minimum time between on/off cycles (optional)",
-            "min_temp": "Minimum set temperature (optional)",
-            "max_temp": "Maximum set temperature (optional)",
-            "heater_power": "Used to check that a start fits under the red zone. Empty: the expected power of the Bestiarium device of this switch, else 2000 W"
-          }
-        },
-        "presets": {
-          "title": "Preset Temperatures",
-          "description": "Optional preset target temperatures.",
-          "data": {
-            "away_temp": "Away temperature",
-            "comfort_temp": "Comfort temperature",
-            "eco_temp": "Eco temperature",
-            "home_temp": "Home temperature",
-            "sleep_temp": "Sleep temperature",
-            "activity_temp": "Activity temperature"
-          }
-        }
-      },
-      "error": {
-        "name_required": "Name is required",
-        "required": "This field is required",
-        "switch_has_no_action": "This virtual switch has no action for this mode",
-        "switch_taken": "Another thermostat already controls this switch: one switch, one thermostat",
-        "switch_is_device": "This switch is the relay of the Bestiarium device {device}: one relay lives in one integration"
-      },
-      "abort": {
-        "reconfigure_successful": "Reconfiguration successful"
-      }
-    },
     "universal_thermostat": {
       "entry_type": "Universal Thermostat",
       "initiate_flow": {
@@ -225,7 +97,7 @@
           "data_description": {
             "name": "Friendly name for this thermostat",
             "temperature_sensor": "Sensor that provides current temperature",
-            "target_switch": "The switch that powers the device: any switch but the virtual switches of Bestiarium Climate and the relays of Bestiarium Devices",
+            "target_switch": "The switch that powers the device: any switch but the relays of Bestiarium Devices",
             "thermostat_mode": "Heating: the manual mode is \"heat\"; cooling: \"cool\"",
             "cold_tolerance": "Temperature band below target before turning on",
             "hot_tolerance": "Temperature band above target before turning off",
@@ -269,7 +141,6 @@
       "error": {
         "name_required": "Name is required",
         "required": "This field is required",
-        "switch_has_no_action": "This virtual switch has no action for this mode",
         "switch_taken": "Another thermostat already controls this switch: one switch, one thermostat",
         "switch_is_device": "This switch is the relay of the Bestiarium device {device}: one relay lives in one integration"
       },
@@ -377,90 +248,14 @@
       }
     }
   },
-  "exceptions": {
-    "no_action": {
-      "message": "{switch} has no {action}"
-    },
-    "switch_shared": {
-      "message": "Several thermostats control {switch}; give each its own switch"
-    },
-    "action_failed": {
-      "message": "The action of {switch} failed: {error}"
-    }
-  },
   "issues": {
-    "switch_shared": {
-      "title": "Several thermostats on one switch",
-      "fix_flow": {
-        "step": {
-          "init": {
-            "title": "A switch of its own for each thermostat",
-            "description": "{switch} is controlled by several thermostats. Choose another switch for each one below; the first keeps {switch}."
-          }
-        },
-        "error": {
-          "switch_taken": "Another thermostat already controls this switch: one switch, one thermostat",
-          "switch_has_no_action": "This virtual switch has no action for this mode",
-          "switch_is_device": "This switch is the relay of a Bestiarium device: one relay lives in one integration"
-        },
-        "abort": {
-          "switch_not_shared": "The switch is no longer shared"
-        }
-      }
-    },
-    "switch_now_heats": {
-      "title": "Virtual switch {switch} now heats",
-      "fix_flow": {
-        "step": {
-          "init": {
-            "title": "Actions of {switch}",
-            "description": "Without a thermostat {switch} now heats. Remove its heating action to keep it cooling, or keep it to let it heat.",
-            "data": {
-              "heating_action": "Heating action",
-              "cooling_action": "Cooling action",
-              "off_action": "Off action"
-            }
-          }
-        },
-        "error": {
-          "heating_or_cooling_required": "Give a heating or a cooling action",
-          "invalid_action": "The action is not valid"
-        },
-        "abort": {
-          "switch_removed": "The switch is removed"
-        }
-      }
-    },
-    "invalid_action": {
-      "title": "Virtual switch {switch}: an action is not valid",
-      "fix_flow": {
-        "step": {
-          "init": {
-            "title": "Actions of {switch}",
-            "description": "Home Assistant no longer accepts a saved action of {switch} ({error}), so the switch is not set up. Correct the actions.",
-            "data": {
-              "heating_action": "Heating action",
-              "cooling_action": "Cooling action",
-              "off_action": "Off action"
-            }
-          }
-        },
-        "error": {
-          "heating_or_cooling_required": "Give a heating or a cooling action",
-          "invalid_action": "The action is not valid"
-        },
-        "abort": {
-          "switch_removed": "The switch is removed"
-        }
-      }
-    },
     "switch_is_device": {
       "title": "Thermostat {thermostat} controls the relay of {device}",
       "fix_flow": {
         "step": {
           "init": {
             "title": "A switch for {thermostat}",
-            "description": "The switch of {thermostat} is the relay of the Bestiarium device {device}. One relay lives in one integration: until it has another switch, the balancer leaves this thermostat alone. Choose its switch (for an air conditioner: its virtual switch).",
+            "description": "The switch of {thermostat} is the relay of the Bestiarium device {device}. One relay lives in one integration: until it has another switch, the balancer leaves this thermostat alone. Choose its switch.",
             "data": {
               "target_switch": "Target switch"
             }
@@ -468,8 +263,7 @@
         },
         "error": {
           "switch_taken": "Another thermostat already controls this switch: one switch, one thermostat",
-          "switch_is_device": "This switch is the relay of a Bestiarium device: one relay lives in one integration",
-          "switch_has_no_action": "This virtual switch has no action for this mode"
+          "switch_is_device": "This switch is the relay of a Bestiarium device: one relay lives in one integration"
         },
         "abort": {
           "thermostat_removed": "The thermostat is removed"
@@ -477,12 +271,12 @@
       }
     },
     "socket_gone": {
-      "title": "Virtual switch {switch}: its power socket is gone",
+      "title": "Thermostat {thermostat}: its power socket is gone",
       "fix_flow": {
         "step": {
           "init": {
-            "title": "Power socket of {switch}",
-            "description": "The power socket {socket} of {switch} is no longer in Home Assistant, so a device that does not turn off cannot be cut. Choose another socket, or clear the field.",
+            "title": "Power socket of {thermostat}",
+            "description": "The power socket {socket} of {thermostat} is no longer in Home Assistant, so a device that does not turn off cannot be cut. Choose another socket, or clear the field.",
             "data": {
               "power_socket": "Power socket"
             },
@@ -492,7 +286,7 @@
           }
         },
         "abort": {
-          "switch_removed": "The switch is removed"
+          "thermostat_removed": "The thermostat is removed"
         }
       }
     }

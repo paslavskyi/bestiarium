@@ -86,24 +86,32 @@ STAND_DEVICES = (
     StandDevice("hisense_2_power", LOAD_PRIORITY_ALWAYS_ON, first_queue=True),
 )
 # One relay lives in one integration (review 18): the floors are only
-# devices; the climate thermostats run air conditioners through virtual
-# switches whose power sensor is the AC's socket.
+# devices. Stand AC 1-3 are universal thermostats (DEV-019): each runs its air
+# conditioner through a template switch over the stand's IR scripts, as the
+# home's scenes, and reads it by the power of the AC's socket.
 # Thermostat name, thermometer, the AC socket
-THERMOSTATS = (
+STAND_ACS = (
     ("Stand AC 1", "thermo_1", "ac_1"),
     ("Stand AC 2", "thermo_2", "ac_2"),
     ("Stand AC 3", "thermo_3", "ac_3"),
 )
-# The universal thermostats (DEV-011): name, thermometer, the socket whose
+# The universal thermostats of DEV-011: name, thermometer, the socket whose
 # power they read. The heater's switch is its socket's; the cloud AC's a
 # template switch over its IR scripts, as the home's Tuya scenes
 CLOUD_AC = "ac_4"
-CLOUD_AC_SWITCH = "Stand cloud AC switch"
+HEATER = "heater"
 UNIVERSAL_THERMOSTATS = (
-    ("Stand heater", "thermo_4", "heater"),
+    ("Stand heater", "thermo_4", HEATER),
     ("Stand cloud AC", "thermo_5", CLOUD_AC),
 )
 HEATER_W = 1500
+
+
+def template_switch(thermostat: str) -> str:
+    """Return the name of the template switch of an air conditioner's thermostat."""
+    return f"{thermostat} switch"
+
+
 # The Hisense air conditioners of Bestiarium IR (DEV-012): name, mock id; each
 # on its mock emitter. The first is driven by hand (scenarios 5, 6); the
 # second by the air conditioner thermostat (DEV-013), its room following it
@@ -120,6 +128,8 @@ AC_THERMOSTAT = (
 RETIRED_THERMOSTATS = frozenset({"Stand floor 1", "Stand floor 2", "Stand floor 3"})
 AC_RUNNING_W = 1200
 AC_STANDBY_W = 5
+# The stand's thermostats read an air conditioner running from this power
+AC_MIN_POWER_W = 20
 MODES = ("Grid on", "Night")
 YELLOW_W = 3750  # the yellow threshold: 75 % of 5000 W
 RED_W = 4500  # the red threshold: 90 % of 5000 W

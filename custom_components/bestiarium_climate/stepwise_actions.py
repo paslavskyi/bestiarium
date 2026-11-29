@@ -25,7 +25,6 @@ from .const import (
 )
 from .repairs import set_issue
 from .stepwise import Step
-from .switch import virtual_switch
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterable
@@ -109,7 +108,7 @@ class StepwiseActions:
 
     def report_gone_sockets(self, controls: Collection[ThermostatControl]) -> None:
         """
-        Report a socket that is gone from HA, as a Repairs issue of its switch.
+        Report a socket that is gone from HA, as a Repairs issue of its thermostat.
 
         Checked once HA has started; until fixed, the stepwise "off" of that
         switch only reports.
@@ -126,21 +125,15 @@ class StepwiseActions:
             return
         self._gone_sockets = gone
         for control in controls:
-            # The socket of an air conditioner thermostat is in its own form
-            if (subentry_id := control.socket_subentry_id) is not None:
-                entry_id, title = control.entry_id, control.name
-            elif (found := virtual_switch(self._hass, control.switch)) is not None:
-                entry_id, subentry_id = found[0].entry_id, found[1].subentry_id
-                title = found[1].title
-            else:
+            if control.socket is None:
                 continue
             set_issue(
                 self._hass,
-                f"{ISSUE_SOCKET_GONE}_{subentry_id}",
+                f"{ISSUE_SOCKET_GONE}_{control.subentry_id}",
                 ISSUE_SOCKET_GONE,
                 control.socket in gone,
-                placeholders={"switch": title, "socket": control.socket or ""},
-                data={"entry_id": entry_id, "subentry_id": subentry_id},
+                placeholders={"thermostat": control.name, "socket": control.socket},
+                data={"entry_id": control.entry_id, "subentry_id": control.subentry_id},
             )
 
     def _thermostat_id(self, control: ThermostatControl) -> str | None:

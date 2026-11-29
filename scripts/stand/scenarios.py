@@ -22,6 +22,7 @@ from custom_components.bestiarium_mock.const import (
 
 from .ha import StandError
 from .layout import (
+    AC_MIN_POWER_W,
     AC_RUNNING_W,
     AC_STANDBY_W,
     AC_THERMOSTAT,
@@ -29,9 +30,9 @@ from .layout import (
     MODE,
     RED_W,
     SCRIPT_PREFIX,
+    STAND_ACS,
     STAND_DEVICES,
     STAND_HISENSE,
-    THERMOSTATS,
     UNIVERSAL_THERMOSTATS,
     YELLOW_W,
 )
@@ -122,33 +123,25 @@ def scenario_scripts(reg: Registry) -> dict[str, dict[str, Any]]:
     every_thermostat = [
         e["entity_id"] for e in climate if e["entity_id"].startswith("climate.")
     ]
-    # The scenarios before DEV-011 heat the virtual thermostats only: "heat"
-    # is the manual mode of a universal one and of the air conditioner's
-    thermostats = [
-        t
-        for t in every_thermostat
-        if t not in (*universal.values(), reg.thermostat(AC_THERMOSTAT[0]))
-    ]
+    # The queue's scenarios heat Stand AC 1-3 in auto; the heater, the cloud
+    # AC and the air conditioner thermostat have scenarios of their own
+    thermostats = [reg.thermostat(name) for name, _, _ in STAND_ACS]
     capacity = [e["entity_id"] for e in climate if e["entity_id"].startswith("number.")]
 
-    def heat(hvac_mode: str) -> list[dict[str, Any]]:
-        """Every stand thermostat heats to 25 °C (above the thermometers), or off."""
-        steps: list[dict[str, Any]] = [
+    def heat() -> list[dict[str, Any]]:
+        """Stand AC 1-3 heat in auto to 25 °C (above the thermometers)."""
+        return [
             {
                 "action": "climate.set_hvac_mode",
                 "target": {"entity_id": thermostats},
-                "data": {"hvac_mode": hvac_mode},
-            }
+                "data": {"hvac_mode": "auto"},
+            },
+            {
+                "action": "climate.set_temperature",
+                "target": {"entity_id": thermostats},
+                "data": {"temperature": 25},
+            },
         ]
-        if hvac_mode == "heat":
-            steps.append(
-                {
-                    "action": "climate.set_temperature",
-                    "target": {"entity_id": thermostats},
-                    "data": {"temperature": 25},
-                }
-            )
-        return steps
 
     def ac_power(ac: str, watts: int) -> dict[str, Any]:
         return {
@@ -217,10 +210,10 @@ def scenario_scripts(reg: Registry) -> dict[str, dict[str, Any]]:
         for device in STAND_DEVICES
         if device.priority == LOAD_PRIORITY_ALWAYS_ON
     ]
-    ir_lost = [reg.mock("switch", f"mock_{ac}_ir_lost") for _, _, ac in THERMOSTATS]
+    ir_lost = [reg.mock("switch", f"mock_{ac}_ir_lost") for _, _, ac in STAND_ACS]
     # Every air conditioner the stand plays IR to: the cloud AC too
     air_conditioners = [
-        *((name, ac) for name, _, ac in THERMOSTATS),
+        *((name, ac) for name, _, ac in STAND_ACS),
         (UNIVERSAL_THERMOSTATS[1][0], UNIVERSAL_THERMOSTATS[1][2]),
     ]
 
@@ -234,12 +227,11 @@ def scenario_scripts(reg: Registry) -> dict[str, dict[str, Any]]:
     ]
     # The stand's loads not allowed (the reset allows them again)
     loads_wait = [{"action": "switch.turn_off", "target": {"entity_id": loads}}]
-    # The power sockets of the air conditioners' virtual switches and of the
-    # air conditioner thermostat: the stepwise "off" cuts one, the reset
-    # allows them again
+    # The "Allowed" of the air conditioners' sockets: the stepwise "off" of the
+    # air conditioner thermostat cuts its own, the reset allows them again
     ac_sockets = [
         reg.control(reg.mock_device(ac)["id"], "allowed")
-        for ac in (*(ac for _, _, ac in THERMOSTATS), AC_THERMOSTAT[3])
+        for ac in (*(ac for _, _, ac in STAND_ACS), AC_THERMOSTAT[3])
     ]
 
     def room(thermometer: str, celsius: float) -> dict[str, Any]:
@@ -262,22 +254,22 @@ def scenario_scripts(reg: Registry) -> dict[str, dict[str, Any]]:
             *loads_wait,
             *(
                 room(thermometer, 15 if number == ac else 21)
-                for number, (_, thermometer, _) in enumerate(THERMOSTATS, start=1)
+                for number, (_, thermometer, _) in enumerate(STAND_ACS, start=1)
             ),
-            *heat("heat"),
+            *heat(),
         ]
 
-    ir_hangs = [reg.mock("switch", f"mock_{ac}_ir_hangs") for _, _, ac in THERMOSTATS]
-    ac_powers = [
-        reg.mock("number", f"mock_{ac}_mock_power") for _, _, ac in THERMOSTATS
-    ]
-    # The power knob of the first air conditioner whose switch is on, or ''
-    # (SRC-142: by its switch, not by its knob)
+    ir_hangs = [reg.mock("switch", f"mock_{ac}_ir_hangs") for _, _, ac in STAND_ACS]
+    ac_powers = [reg.mock("number", f"mock_{ac}_mock_power") for _, _, ac in STAND_ACS]
+    # The power knob of the first air conditioner that draws power, or ''
+    # (SRC-142: by the power its thermostat reads, not by its knob; its
+    # template switch only shows the last command)
     running_ac = (
         "".join(
-            f"{{% {'elif' if n else 'if'} is_state('{reg.ir_switch(name)}', 'on') %}}"
-            + reg.mock("number", f"mock_{ac}_mock_power")
-            for n, (name, _, ac) in enumerate(THERMOSTATS)
+            f"{{% {'elif' if n else 'if'} "
+            f"states('{reg.mock('sensor', f'mock_{ac}_power')}') | float(0)"
+            f" >= {AC_MIN_POWER_W} %}}" + reg.mock("number", f"mock_{ac}_mock_power")
+            for n, (_, _, ac) in enumerate(STAND_ACS)
         )
         + "{% endif %}"
     )
@@ -334,7 +326,7 @@ def scenario_scripts(reg: Registry) -> dict[str, dict[str, Any]]:
                 {"action": "switch.turn_on", "target": {"entity_id": ac_sockets}},
                 *(
                     room(thermometer, 20)
-                    for _, thermometer, _ in (*THERMOSTATS, *UNIVERSAL_THERMOSTATS)
+                    for _, thermometer, _ in (*STAND_ACS, *UNIVERSAL_THERMOSTATS)
                 ),
                 *_ac_reset(reg),
                 *_home_power(reg, HOME_POWER_MODES[0], grid_power=CALM_HOME_W),
@@ -457,7 +449,8 @@ def scenario_scripts(reg: Registry) -> dict[str, dict[str, Any]]:
             "alias": "Стенд: клімат — кондиціонер не вимикається",
             "icon": "mdi:power-off",
             # AC 1 runs, then its IR is lost and its room warm: "off" each
-            # minute three times, the event, a minute later its socket off
+            # minute three times, then the event; a universal thermostat has
+            # no socket to cut (the air conditioner thermostat's scenario has)
             "sequence": [
                 reset,
                 *faulty_first(1),
@@ -468,7 +461,7 @@ def scenario_scripts(reg: Registry) -> dict[str, dict[str, Any]]:
                     "timeout": {"minutes": 3},
                 },
                 {"action": "switch.turn_on", "target": {"entity_id": ir_lost[0]}},
-                room(THERMOSTATS[0][1], 30),
+                room(STAND_ACS[0][1], 30),
             ],
         },
         "climate_bypass_on_pause": {
@@ -487,16 +480,16 @@ def scenario_scripts(reg: Registry) -> dict[str, dict[str, Any]]:
                     "data": {"value": 1},
                 },
                 *faulty_first(1),
-                *(room(thermometer, 30) for _, thermometer, _ in THERMOSTATS[1:]),
+                *(room(thermometer, 30) for _, thermometer, _ in STAND_ACS[1:]),
                 {
                     "wait_template": (
-                        f"{{{{ is_state('{reg.control_state(THERMOSTATS[0][0])}',"
+                        f"{{{{ is_state('{reg.control_state(STAND_ACS[0][0])}',"
                         " 'unresponsive') }}"
                     ),
                     "timeout": {"minutes": 5},
                     "continue_on_timeout": False,
                 },
-                ac_power(THERMOSTATS[0][2], AC_RUNNING_W),
+                ac_power(STAND_ACS[0][2], AC_RUNNING_W),
             ],
         },
         "climate_red_entry": {
@@ -521,24 +514,24 @@ def scenario_scripts(reg: Registry) -> dict[str, dict[str, Any]]:
         "climate_zones": {
             "alias": "Стенд: клімат за зонами — старт (далі навантаження кнопками)",
             "icon": "mdi:radiator",
-            "sequence": [reset, *heat("heat")],
+            "sequence": [reset, *heat()],
         },
         "climate_rotation": {
             "alias": "Стенд: клімат — ротація, ємність 2 з трьох",
             "icon": "mdi:rotate-3d-variant",
-            "sequence": [reset, *loads_wait, *heat("heat")],
+            "sequence": [reset, *loads_wait, *heat()],
         },
         "climate_fit": {
             "alias": "Стенд: клімат — вміщається лише один обігрівач",
             "icon": "mdi:scale-balance",
             # 2300 W: one heater fits under the red threshold, two do not
-            "sequence": [reset, *grid_at(2300, 0), *heat("heat")],
+            "sequence": [reset, *grid_at(2300, 0), *heat()],
         },
         "climate_switch_glitch": {
             "alias": "Стенд: клімат — збій вимикача працюючого кондиціонера",
             "icon": "mdi:flash-alert",
             # In the zone as it is: the first running air conditioner draws
-            # its standby for 15 s, its switch shows "off" for a moment
+            # its standby for 15 s, its thermostat reads "off" for a moment
             "sequence": [
                 {"variables": {"ac": running_ac}},
                 {"condition": "template", "value_template": "{{ ac != '' }}"},
@@ -662,14 +655,14 @@ def scenario_scripts(reg: Registry) -> dict[str, dict[str, Any]]:
             ],
         },
         "climate_coexistence": {
-            "alias": "Стенд: старі й універсальний ділять ємність",
+            "alias": "Стенд: кондиціонери й обігрівач ділять ємність",
             "icon": "mdi:account-group",
             # Scenario 9: AC 1, AC 2 and the heater want heat, capacity 2:
             # two run; the rotation lets the one waiting in
             "sequence": [
                 reset,
                 *loads_wait,
-                *(room(thermometer, 18) for _, thermometer, _ in THERMOSTATS[:2]),
+                *(room(thermometer, 18) for _, thermometer, _ in STAND_ACS[:2]),
                 room(heater_room, 18),
                 {
                     "action": "climate.set_temperature",
@@ -679,7 +672,7 @@ def scenario_scripts(reg: Registry) -> dict[str, dict[str, Any]]:
                 {
                     "action": "climate.set_hvac_mode",
                     "target": {"entity_id": thermostats[:2]},
-                    "data": {"hvac_mode": "heat"},
+                    "data": {"hvac_mode": "auto"},
                 },
                 *universal_mode(heater, "auto"),
             ],

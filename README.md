@@ -27,13 +27,13 @@ Registers physical and virtual devices with **per-mode load priorities** and run
 
 ### bestiarium_climate
 
-Provides **capacity-limited rotation** of heating/cooling devices through virtual thermostats and virtual switches.
+Provides **capacity-limited rotation** of heating/cooling devices through virtual thermostats: universal (any switch) and air conditioner (any `climate`).
 
 - Virtual thermostats compute temperature demand (hysteresis); the balancer controls their switches.
 - A `BalancingCoordinator` allocates a limited number of simultaneous device slots, rotating fairly by working time, and follows the load zones of `bestiarium_mode` (yellow starts nothing, red turns heaters off one by one).
 - Each thermostat has a "Control state" sensor: switch unavailable, not responding (retried, then deferred), no temperature.
-- Virtual switches run HA script sequences and read their state from a power sensor.
-- Uses HA subentries — switches and thermostats are added under a single config entry.
+- A thermostat reads whether its device runs from a power sensor, if it has one.
+- Uses HA subentries — thermostats are added under a single config entry.
 
 Depends on `bestiarium_mode`.
 
@@ -47,7 +47,7 @@ IR devices as ordinary devices of HA, without scripts of pre-generated codes.
 
 ### bestiarium_mock
 
-Test stand that simulates **19 smart sockets** (three of them the power of air conditioners run by Bestiarium Climate through virtual switches) (one per test scenario, each with a fault profile: reliable, slow cloud, unstable, stuck state, unresponsive or custom), **5 thermometers**, and a **grid power monitor**, with reading fault profiles for the thermometers and the grid. Its IR air conditioner (a Hisense behind a socket) hears its own emitter and recognises the frames with the Kelon168 module of `bestiarium_ir`. No physical hardware required. `make stand` sets up the stand and its dashboard in the development HA.
+Test stand that simulates **19 smart sockets** (four of them the power of air conditioners run by Bestiarium Climate through template switches over IR scripts) (one per test scenario, each with a fault profile: reliable, slow cloud, unstable, stuck state, unresponsive or custom), **5 thermometers**, and a **grid power monitor**, with reading fault profiles for the thermometers and the grid. Its IR air conditioner (a Hisense behind a socket) hears its own emitter and recognises the frames with the Kelon168 module of `bestiarium_ir`. No physical hardware required. `make stand` sets up the stand and its dashboard in the development HA.
 
 ## Installation
 

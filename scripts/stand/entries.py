@@ -10,11 +10,11 @@ import json
 from typing import TYPE_CHECKING, Any
 
 from .layout import (
+    AC_MIN_POWER_W,
     AC_THERMOSTAT,
     CLIMATE,
-    CLOUD_AC,
-    CLOUD_AC_SWITCH,
     DEVICES,
+    HEATER,
     HEATER_W,
     IR,
     LOAD_LIMIT_W,
@@ -25,13 +25,14 @@ from .layout import (
     RETIRED_TEST_DEVICES,
     RETIRED_THERMOSTATS,
     SCRIPT_PREFIX,
+    STAND_ACS,
     STAND_DEVICES,
     STAND_HISENSE,
     TEMPLATE,
     TEST_ENTITY_ID,
-    THERMOSTATS,
     UNIVERSAL_THERMOSTATS,
     YELLOW_PERCENT,
+    template_switch,
 )
 
 if TYPE_CHECKING:
@@ -202,7 +203,7 @@ async def remove_stand_climate(ha: HomeAssistant) -> None:
     old thermostat on a floor relay would refuse its device.
     """
     stand_thermostats = {
-        name for name, _, _ in (*THERMOSTATS, *UNIVERSAL_THERMOSTATS)
+        name for name, _, _ in (*STAND_ACS, *UNIVERSAL_THERMOSTATS)
     } | RETIRED_THERMOSTATS
     for entry in await ha.entries(CLIMATE):
         subentries = await ha.ws(
@@ -239,62 +240,14 @@ async def recreate_climate(ha: HomeAssistant, reg: Registry) -> None:
             "off_interval_seconds": 60,
         },
     )
-    # The virtual switch of each air conditioner: IR by the stand's scripts,
-    # its state by the power of the AC's socket, its power socket the
-    # "Allowed" of that socket's device (the recommended choice)
-    for name, _thermometer, socket in THERMOSTATS:
-        await ha.flow(
-            "subentries/flow",
-            [entry_id, "switch"],
-            {
-                "name": f"{name} IR",
-                "power_entity": reg.mock("sensor", f"mock_{socket}_power"),
-                "min_power": 100,
-                "power_tolerance_seconds": 60,
-                "power_hysteresis_percent": 20,
-                "power_delay_seconds": 10,
-                "heating_action": [{"action": f"script.{SCRIPT_PREFIX}ir_{socket}_on"}],
-                "off_action": [{"action": f"script.{SCRIPT_PREFIX}ir_{socket}_off"}],
-                "power_socket": reg.control(reg.mock_device(socket)["id"], "allowed"),
-            },
-        )
-    subentries = {
-        subentry["title"]: subentry["subentry_id"]
-        for subentry in await ha.ws("config_entries/subentries/list", entry_id=entry_id)
-    }
-    entities = await ha.ws("config/entity_registry/list")
-    for name, thermometer, _socket in THERMOSTATS:
-        switch = next(
-            e["entity_id"]
-            for e in entities
-            if e["platform"] == CLIMATE and e["unique_id"] == subentries[f"{name} IR"]
-        )
-        await ha.flow(
-            "subentries/flow",
-            [entry_id, "thermostat"],
-            {
-                "name": name,
-                "temperature_sensor": reg.mock(
-                    "sensor", f"mock_{thermometer}_temperature"
-                ),
-                "target_switch": switch,
-                "thermostat_mode": "heating",
-                "cold_tolerance": 0.3,
-                "hot_tolerance": 0.3,
-                # The pause after an "off" and the working time before a
-                # rotation (decision 29): a minute, so that a scenario shows
-                # its result within 4 minutes of its button
-                "min_cycle_duration": {"hours": 0, "minutes": 1, "seconds": 0},
-            },
-            {},
-        )
-        print(f"  added {CLIMATE} thermostat: {name} on {switch}")
-    cloud_ac = await recreate_cloud_ac_switch(ha)
-    # The universal thermostats (DEV-011): a heater on its own socket, and
-    # the cloud AC on its template switch; both read by the socket's power
-    for name, thermometer, socket in UNIVERSAL_THERMOSTATS:
+    # The universal thermostats: Stand AC 1-3 and the cloud AC on the template
+    # switches over their IR scripts, the heater on its own socket; each read
+    # by its socket's power
+    for name, thermometer, socket in (*STAND_ACS, *UNIVERSAL_THERMOSTATS):
         switch = (
-            cloud_ac if socket == CLOUD_AC else reg.mock("switch", f"mock_{socket}")
+            reg.mock("switch", f"mock_{socket}")
+            if socket == HEATER
+            else await recreate_template_switch(ha, name, socket)
         )
         await ha.flow(
             "subentries/flow",
@@ -308,12 +261,15 @@ async def recreate_climate(ha: HomeAssistant, reg: Registry) -> None:
                 "thermostat_mode": "heating",
                 "cold_tolerance": 0.3,
                 "hot_tolerance": 0.3,
+                # The pause after an "off" and the working time before a
+                # rotation (decision 29): a minute, so that a scenario shows
+                # its result within 4 minutes of its button
                 "min_cycle_duration": {"hours": 0, "minutes": 1, "seconds": 0},
-                **({"heater_power": HEATER_W} if socket != CLOUD_AC else {}),
+                **({"heater_power": HEATER_W} if socket == HEATER else {}),
             },
             {
                 "power_entity": reg.mock("sensor", f"mock_{socket}_power"),
-                "min_power": 20,
+                "min_power": AC_MIN_POWER_W,
                 "power_tolerance_seconds": 60,
                 "power_hysteresis_percent": 20,
                 "power_delay_seconds": 10,
@@ -339,7 +295,7 @@ async def recreate_climate(ha: HomeAssistant, reg: Registry) -> None:
         },
         {
             "power_entity": reg.mock("sensor", f"mock_{socket}_power"),
-            "min_power": 20,
+            "min_power": AC_MIN_POWER_W,
             "power_tolerance_seconds": 60,
             "power_hysteresis_percent": 20,
             "power_delay_seconds": 10,
@@ -350,24 +306,25 @@ async def recreate_climate(ha: HomeAssistant, reg: Registry) -> None:
     print(f"  added {CLIMATE} air conditioner thermostat: {name} on {air_conditioner}")
 
 
-async def recreate_cloud_ac_switch(ha: HomeAssistant) -> str:
+async def recreate_template_switch(ha: HomeAssistant, thermostat: str, ac: str) -> str:
     """
-    Make the template switch of the cloud AC again; return its entity_id.
+    Make the template switch of an air conditioner again; return its entity_id.
 
-    As the home's switch over Tuya scenes: no state of its own (optimistic),
-    its actions the IR scripts of the fourth AC.
+    As the home's switch over scenes: no state of its own (optimistic), its
+    actions the IR scripts of the air conditioner.
     """
+    name = template_switch(thermostat)
     for entry in await ha.entries(TEMPLATE):
-        if entry["title"] == CLOUD_AC_SWITCH:
+        if entry["title"] == name:
             await ha.remove_entry(entry)
     result = await ha.flow(
         "flow",
         TEMPLATE,
         {"next_step_id": "switch"},
         {
-            "name": CLOUD_AC_SWITCH,
-            "turn_on": [{"action": f"script.{SCRIPT_PREFIX}ir_{CLOUD_AC}_on"}],
-            "turn_off": [{"action": f"script.{SCRIPT_PREFIX}ir_{CLOUD_AC}_off"}],
+            "name": name,
+            "turn_on": [{"action": f"script.{SCRIPT_PREFIX}ir_{ac}_on"}],
+            "turn_off": [{"action": f"script.{SCRIPT_PREFIX}ir_{ac}_off"}],
         },
     )
     entry_id = result["result"]["entry_id"]

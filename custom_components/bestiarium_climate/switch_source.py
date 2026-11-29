@@ -1,9 +1,9 @@
 """
 Where a thermostat reads its switch and sends it commands (DR-9f67ab61).
 
-Chosen once, when the thermostat is made: a switch by its own state (the old
-thermostat, a universal one without a power sensor), a switch read by its
-power sensor (a universal one with it), or an air conditioner read by its
+Chosen once, when the thermostat is made: a switch by its own state (a
+universal thermostat without a power sensor), a switch read by its power
+sensor (a universal one with it), or an air conditioner read by its
 power sensor. A source reads on or off and when that last changed, or
 nothing while the switch is gone, and tells its owner when what it reads
 changes. An air conditioner has a setting too: what "on" sends it, and what

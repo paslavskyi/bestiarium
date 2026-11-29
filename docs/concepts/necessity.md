@@ -26,20 +26,12 @@ the case:
 | Influence | Does it take part in control, not only show something? |
 | Quality | In the integration it is set up in a few clicks and covered by tests; in configuration it is copied by hand, untested |
 
-Example: the virtual switch of Bestiarium Climate meets all four. Against
-HA's template switch (refinement 4) it stays for its real differences only:
-
-- **a delay on the state read from power**: the template switch has no
-  `delay_on` / `delay_off`; per heater it would take a Threshold helper, an
-  `input_boolean` and an automation;
-- **"off" cancels an "on" sequence still running**: the template switch runs
-  its actions as separate scripts in `single` mode;
-- **its forms check that its actions match its thermostat's mode** (a
-  thermostat cannot use a virtual switch without the action of its mode; the
-  switch cannot lose the action its thermostat needs).
-
-At parity, so no argument: the action sequences, the hysteresis (a template
-can use `this.state`), plain availability.
+Example: the virtual switch of Bestiarium Climate met all four and, against
+HA's template switch (refinement 4), stayed for its real differences only: a
+delay on the state read from power, "off" cancelling an "on" sequence still
+running, and forms that checked its actions against its thermostat's mode.
+It was removed in DEV-019, once the home moved to the universal and air
+conditioner thermostats.
 
 ## Convenience — in the home's configuration
 
@@ -104,4 +96,4 @@ never read), the switch's own heating/cooling field. Kept: the four zone
 sensors, `red_threshold` of the red one (the balancer reads it),
 `load_limit_changed`, the overload events, `device_turned_on/off`,
 `mode_applied`, the control events, the logbook descriptions, the climate
-virtual switch.
+virtual switch (removed later, in DEV-019).

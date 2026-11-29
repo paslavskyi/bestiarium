@@ -1,5 +1,5 @@
 """
-The stepwise "off" of a virtual switch (DEV-010, FR-027).
+The stepwise "off" of an air conditioner thermostat (DEV-010, FR-027).
 
 An air conditioner that runs while its thermostat wants it off: "off" three
 times 5 minutes apart, the event "out of control", 5 minutes more, its socket
@@ -8,7 +8,7 @@ cut and the event "power cut". The thermostat never turns the socket on.
 
 # ruff: noqa: S101
 
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import AsyncGenerator
 from datetime import timedelta
 from typing import Any
 from unittest.mock import patch
@@ -17,14 +17,10 @@ import pytest
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.config_entries import ConfigEntry, ConfigSubentryData
 from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE
-from homeassistant.core import Event, HomeAssistant, ServiceRegistry, callback
+from homeassistant.core import Event, HomeAssistant, ServiceRegistry
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
-from pytest_homeassistant.common import (
-    MockConfigEntry,
-    async_fire_time_changed,
-    async_mock_service,
-)
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from custom_components.bestiarium_climate.const import (
     CONF_CAPACITY,
@@ -33,9 +29,7 @@ from custom_components.bestiarium_climate.const import (
     DOMAIN,
     EVENT_POWER_CUT,
     EVENT_SWITCH_OUT_OF_CONTROL,
-    SUBENTRY_TYPE_SWITCH,
-    SUBENTRY_TYPE_THERMOSTAT,
-    ClimateMode,
+    SUBENTRY_TYPE_AC,
     PowerCutData,
     SwitchOutOfControlData,
 )
@@ -43,7 +37,7 @@ from custom_components.bestiarium_climate.repairs import SocketRepairFlow
 
 pytestmark = pytest.mark.usefixtures("enable_custom_integrations")
 
-SWITCH = "switch.ac"
+AC = "climate.ac"
 POWER = "sensor.ac_power"
 SOCKET = "switch.ac_socket"
 CLIMATE = "climate.heater"
@@ -52,7 +46,7 @@ MINUTE = 60
 
 
 class Home:
-    """An air conditioner on a virtual switch, its socket, the thermostat, the clock."""
+    """An air conditioner, its socket, its thermostat, the clock."""
 
     def __init__(self, hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> None:
         """Start with nothing set up."""
@@ -64,19 +58,25 @@ class Home:
         self.events: list[Event] = []
         # The IR reaches the air conditioner: its "off" turns it off
         self.obeys_off = False
-        self.offs = async_mock_service(hass, "test", "off", self._off)
-        self.heats = async_mock_service(hass, "test", "heat")
+        # The "off"s and the "on"s the air conditioner was sent
+        self.offs: list[dict[str, Any]] = []
+        self.heats: list[dict[str, Any]] = []
 
-    @callback
-    def _off(self, _call: Any) -> None:
-        if self.obeys_off:
-            self.hass.states.async_set(POWER, "0")
+    def carry_out(self, service: str, data: dict[str, Any]) -> None:
+        """Take a command to the air conditioner; it turns off only if it obeys."""
+        if data.get("hvac_mode") == "off":
+            self.offs.append(data)
+            if self.obeys_off:
+                self.hass.states.async_set(POWER, "0")
+        elif service == "set_temperature":
+            self.heats.append(data)
 
     async def setup(
         self, *, socket: str | None = SOCKET, power: str = RUNNING, **options: int
     ) -> None:
         """Set up the entry: the AC runs, its thermostat is off."""
         self.hass.states.async_set(POWER, power)
+        self.hass.states.async_set(AC, "heat", {"hvac_modes": ["off", "heat"]})
         self.hass.states.async_set("sensor.temp", "25")
         if socket:
             self.hass.states.async_set(socket, STATE_ON)
@@ -91,34 +91,23 @@ class Home:
             options=options,
             subentries_data=[
                 ConfigSubentryData(
-                    subentry_id="ac",
-                    subentry_type=SUBENTRY_TYPE_SWITCH,
-                    title="AC",
-                    unique_id=None,
-                    data={
-                        "name": "AC",
-                        "power_entity": POWER,
-                        "min_power": 50.0,
-                        "power_hysteresis_percent": 20,
-                        "power_delay_seconds": 10,
-                        "power_tolerance_seconds": 60,
-                        "heating_action": [{"action": "test.heat"}],
-                        "off_action": [{"action": "test.off"}],
-                        **({"power_socket": socket} if socket else {}),
-                    },
-                ),
-                ConfigSubentryData(
                     subentry_id="Heater",
-                    subentry_type=SUBENTRY_TYPE_THERMOSTAT,
+                    subentry_type=SUBENTRY_TYPE_AC,
                     title="Heater",
                     unique_id=None,
                     data={
                         "name": "Heater",
                         "temperature_sensor": "sensor.temp",
-                        "target_switch": SWITCH,
-                        "thermostat_mode": ClimateMode.HEATING,
+                        "air_conditioner": AC,
+                        "setpoint_margin": 1.0,
                         "cold_tolerance": 0.3,
                         "hot_tolerance": 0.3,
+                        "power_entity": POWER,
+                        "min_power": 50.0,
+                        "power_hysteresis_percent": 20,
+                        "power_delay_seconds": 10,
+                        "power_tolerance_seconds": 60,
+                        **({"power_socket": socket} if socket else {}),
                     },
                 ),
             ],
@@ -152,7 +141,7 @@ class Home:
         await self.hass.services.async_call(
             "climate",
             "set_hvac_mode",
-            {"entity_id": CLIMATE, "hvac_mode": "heat"},
+            {"entity_id": CLIMATE, "hvac_mode": "auto"},
             blocking=True,
         )
         await self.hass.async_block_till_done()
@@ -188,6 +177,9 @@ async def home(
         *args: Any,
         **kwargs: Any,
     ) -> Any:
+        if domain == "climate" and (service_data or {}).get("entity_id") == AC:
+            home.carry_out(service, service_data or {})
+            return None
         if domain == "switch" and (service_data or {}).get("entity_id") == SOCKET:
             home.socket_calls.append(service)
             hass.states.async_set(
@@ -222,7 +214,7 @@ async def test_off_three_times_then_the_event_then_the_socket(home: Home) -> Non
     assert len(home.offs) == 3
     assert home.of(EVENT_SWITCH_OUT_OF_CONTROL) == [
         SwitchOutOfControlData(
-            thermostat=CLIMATE, switch_entity_id=SWITCH, power=1000.0, attempts=3
+            thermostat=CLIMATE, switch_entity_id=AC, power=1000.0, attempts=3
         )
     ]
     assert home.socket_calls == []
@@ -230,9 +222,7 @@ async def test_off_three_times_then_the_event_then_the_socket(home: Home) -> Non
     await home.tick(5 * MINUTE)
     assert home.socket_calls == ["turn_off"]
     assert home.of(EVENT_POWER_CUT) == [
-        PowerCutData(
-            thermostat=CLIMATE, switch_entity_id=SWITCH, socket_entity_id=SOCKET
-        )
+        PowerCutData(thermostat=CLIMATE, switch_entity_id=AC, socket_entity_id=SOCKET)
     ]
     assert len(home.offs) == 3
 
@@ -419,40 +409,29 @@ async def test_no_steps_while_the_switch_is_unavailable(home: Home) -> None:
     assert len(home.offs) == 2
 
 
-async def test_the_off_action_runs_on_a_switch_off(
-    hass: HomeAssistant, home: Home
-) -> None:
-    """FR-029.3: HA runs the "off" of a virtual switch that is off already."""
-    await home.setup(power="0")
-    await hass.services.async_call(
-        "switch", "turn_off", {"entity_id": SWITCH}, blocking=True
-    )
-    assert len(home.offs) == 1
-
-
 async def test_a_socket_gone_is_a_repair(hass: HomeAssistant, home: Home) -> None:
     """A socket gone from HA: a Repairs issue; its fix saves another socket."""
     await home.setup(socket=None)
     entry = home.entry
     hass.config_entries.async_update_subentry(
         entry,
-        entry.subentries["ac"],
-        data={**entry.subentries["ac"].data, "power_socket": "switch.gone"},
+        entry.subentries["Heater"],
+        data={**entry.subentries["Heater"].data, "power_socket": "switch.gone"},
     )
     await hass.async_block_till_done()
     await home.tick(MINUTE)
-    issue = ir.async_get(hass).async_get_issue(DOMAIN, "socket_gone_ac")
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, "socket_gone_Heater")
     assert issue is not None
     assert issue.is_fixable
 
     flow = SocketRepairFlow(issue.data)
     flow.hass = hass
-    flow.issue_id = "socket_gone_ac"
+    flow.issue_id = "socket_gone_Heater"
     await flow.async_step_init({"power_socket": SOCKET})
     await hass.async_block_till_done()
 
-    assert entry.subentries["ac"].data["power_socket"] == SOCKET
-    assert ir.async_get(hass).async_get_issue(DOMAIN, "socket_gone_ac") is None
+    assert entry.subentries["Heater"].data["power_socket"] == SOCKET
+    assert ir.async_get(hass).async_get_issue(DOMAIN, "socket_gone_Heater") is None
 
 
 async def test_an_idle_dip_does_not_start_it_again(home: Home) -> None:

@@ -74,7 +74,7 @@ async def async_setup_entry(
     memory = await async_get_thermostat_memory(hass)
     for subentry_id, control in coordinator.controls.items():
         subentry = entry.subentries[subentry_id]
-        thermostat = THERMOSTATS.get(subentry.subentry_type, VirtualThermostat)
+        thermostat = THERMOSTATS[subentry.subentry_type]
         async_add_entities(
             [thermostat(hass, entry, subentry, control, memory)],
             config_subentry_id=subentry_id,
@@ -82,7 +82,11 @@ async def async_setup_entry(
 
 
 class VirtualThermostat(ClimateEntity, RestoreEntity):
-    """Virtual thermostat with hysteresis; the balancer controls its switch."""
+    """
+    The base of the thermostats: hysteresis, presets, what the balancer reads.
+
+    The balancer controls its switch; the subclasses give the modes.
+    """
 
     _attr_has_entity_name = True
     _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
@@ -90,7 +94,7 @@ class VirtualThermostat(ClimateEntity, RestoreEntity):
     _attr_supported_features = (
         ClimateEntityFeature.TARGET_TEMPERATURE | ClimateEntityFeature.PRESET_MODE
     )
-    _model = "Virtual Thermostat"
+    _model: str
 
     def __init__(
         self,
@@ -128,12 +132,6 @@ class VirtualThermostat(ClimateEntity, RestoreEntity):
         self._max_temp = data.get(CONF_MAX_TEMP)
         min_cycle = data.get(CONF_MIN_CYCLE_DURATION)
         self._min_cycle_duration = duration_dict_to_timedelta(min_cycle)
-
-        self._attr_hvac_modes = (
-            [HVACMode.COOL, HVACMode.OFF]
-            if self._ac_mode
-            else [HVACMode.HEAT, HVACMode.OFF]
-        )
 
         if self._min_temp is not None:
             self._attr_min_temp = float(self._min_temp)
@@ -332,15 +330,10 @@ class VirtualThermostat(ClimateEntity, RestoreEntity):
         Restore the mode, the target and the preset.
 
         An unavailable state has no attributes (a thermostat without
-        temperature at shutdown), so they are kept as extra data; a state
-        saved before DEV-008 stage B has only the attributes.
+        temperature at shutdown), so they are kept as extra data.
         """
-        if extra := await self.async_get_last_extra_data():
-            kept = extra.as_dict()
-        elif last_state := await self.async_get_last_state():
-            kept = {"hvac_mode": last_state.state, **last_state.attributes}
-        else:
-            kept = {}
+        extra = await self.async_get_last_extra_data()
+        kept = extra.as_dict() if extra else {}
         if kept.get("hvac_mode") in self._restorable_modes():
             self._attr_hvac_mode = HVACMode(kept["hvac_mode"])
         with contextlib.suppress(TypeError, ValueError):
@@ -354,7 +347,7 @@ class VirtualThermostat(ClimateEntity, RestoreEntity):
 
     def _restorable_modes(self) -> tuple[HVACMode, ...]:
         """Return the modes a restored state may set."""
-        return (HVACMode.HEAT, HVACMode.COOL, HVACMode.OFF)
+        raise NotImplementedError
 
     def _save_target_temp(self, value: float | None) -> None:
         """Remember the target to go back to when the preset ends."""
@@ -645,7 +638,7 @@ class AirConditionerThermostat(VirtualThermostat):
         self.async_write_ha_state()
 
 
-# The class of each new type of thermostat; the old one is VirtualThermostat
+# The class of each type of thermostat
 THERMOSTATS: dict[str, type[VirtualThermostat]] = {
     SUBENTRY_TYPE_UNIVERSAL: UniversalThermostat,
     SUBENTRY_TYPE_AC: AirConditionerThermostat,

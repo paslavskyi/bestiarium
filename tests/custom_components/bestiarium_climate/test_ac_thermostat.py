@@ -31,7 +31,7 @@ from custom_components.bestiarium_climate.const import (
     CONF_RECOVERY_TIMEOUT,
     DOMAIN,
     SUBENTRY_TYPE_AC,
-    SUBENTRY_TYPE_THERMOSTAT,
+    SUBENTRY_TYPE_UNIVERSAL,
     ClimateMode,
 )
 
@@ -51,7 +51,7 @@ FAN_MODES = ["auto", "low", "medium", "high"]
 
 
 class Units:
-    """Air conditioners (and, if asked, an old thermostat's floor) and the clock."""
+    """Air conditioners (and, if asked, a universal thermostat's floor) and the clock."""
 
     def __init__(self, hass: HomeAssistant, freezer: FrozenDateTimeFactory) -> None:
         """Start with no entry."""
@@ -135,7 +135,7 @@ class Units:
             subentries.append(
                 ConfigSubentryData(
                     subentry_id="floor_1",
-                    subentry_type=SUBENTRY_TYPE_THERMOSTAT,
+                    subentry_type=SUBENTRY_TYPE_UNIVERSAL,
                     title="Floor_1",
                     unique_id=None,
                     data={
@@ -172,7 +172,7 @@ class Units:
             await self.hvac(unit, "auto")
         if floor:
             await self.target("floor_1", 21)
-            await self.hvac("floor_1", "heat")
+            await self.hvac("floor_1", "auto")
         await self.tick(15, step=5)
 
     # The fake air conditioners
@@ -532,8 +532,8 @@ async def test_ac_unavailable_is_switch_unavailable(
     assert len(units.calls) == sent
 
 
-async def test_ac_and_old_thermostats_share_the_capacity(units: Units) -> None:
-    """Capacity 1: the AC in auto and the old floor heater; one runs."""
+async def test_ac_and_universal_thermostats_share_the_capacity(units: Units) -> None:
+    """Capacity 1: the AC in auto and the universal floor heater; one runs."""
     await units.setup(capacity=1, floor=True)
     assert len(units.running()) == 1
 
@@ -567,6 +567,22 @@ async def test_air_conditioner_rename_is_followed(
     await hass.async_block_till_done()
     assert units.entry.subentries["ac_1"].data["air_conditioner"] == (
         "climate.ac_1_new"
+    )
+
+
+async def test_socket_rename_is_followed(hass: HomeAssistant, units: Units) -> None:
+    """A renamed power socket is written into its thermostat."""
+    registry = er.async_get(hass)
+    registry.async_get_or_create(
+        "switch", "test", "ac_1_socket", suggested_object_id="ac_1_socket"
+    )
+    await units.setup(socket=True)
+    registry.async_update_entity(
+        "switch.ac_1_socket", new_entity_id="switch.ac_1_socket_new"
+    )
+    await hass.async_block_till_done()
+    assert units.entry.subentries["ac_1"].data["power_socket"] == (
+        "switch.ac_1_socket_new"
     )
 
 

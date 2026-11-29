@@ -15,7 +15,7 @@ from .layout import (
     DEVICES,
     IR,
     MOCK,
-    THERMOSTATS,
+    STAND_ACS,
     TOKEN_ENV,
     UNIVERSAL_THERMOSTATS,
 )
@@ -134,7 +134,7 @@ class Registry:
         """
         names = {
             AC_THERMOSTAT[0],
-            *(name for name, _, _ in (*THERMOSTATS, *UNIVERSAL_THERMOSTATS)),
+            *(name for name, _, _ in (*STAND_ACS, *UNIVERSAL_THERMOSTATS)),
         }
         entry_ids = {
             entry_id
@@ -147,19 +147,6 @@ class Registry:
             for e in self.entities
             if e["platform"] == CLIMATE and e["config_entry_id"] in entry_ids
         ]
-
-    def ir_switch(self, thermostat: str) -> str:
-        """Return the virtual switch of a stand thermostat, by the thermostat's name."""
-        for device in self.devices:
-            if device.get("name") != f"{thermostat} IR":
-                continue
-            for entity in self.stand_climate():
-                if entity["device_id"] == device["id"] and entity[
-                    "entity_id"
-                ].startswith("switch."):
-                    return entity["entity_id"]
-        msg = f"No IR switch of {thermostat}"
-        raise StandError(msg)
 
     def thermostat(self, thermostat: str) -> str:
         """Return the climate entity of a stand thermostat, by its name."""

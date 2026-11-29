@@ -80,7 +80,7 @@ Device names are translated (`device` in the translations, `translation_key`
 | `floor_heating_1..3` | Mock Floor Heating 1–3 | 1200 W | Reliable | Bestiarium Devices only, "turned on by a thermostat" (review 18: one relay, one integration) |
 | `matter_socket` | Matter socket (free) | 2000 W | Reliable | no Bestiarium device: the boiler is re-pointed to it (DEV-008) |
 | `heater` | Mock Heater | 1500 W | Reliable | no Bestiarium device: the switch of the universal thermostat "Stand heater" (DEV-011), read by its power |
-| `ac_1..4` | Mock AC 1–4 Power | 5–1200 W | Reliable | the power of an air conditioner: an "always on" device in the first queue; the stand's IR scripts set 1200 W (running) or 5 W (standby); the AC's virtual switch of Bestiarium Climate reads this socket's power. its knob "IR lost" (`switch.mock_ac_N_ir_lost`, config) is an IR that does not reach the AC, the socket still working; its knob "IR hangs" (`switch.mock_ac_N_ir_hangs`, config) is an IR "on" that never ends while the knob is on (review 22, D3); the fault profile is the socket's (the power relay's) own (review 20, C7). `ac_4` is the cloud air conditioner of the universal thermostat "Stand cloud AC" (DEV-011): its template switch runs `ac_4`'s IR scripts as the home's Tuya scenes |
+| `ac_1..4` | Mock AC 1–4 Power | 5–1200 W | Reliable | the power of an air conditioner: an "always on" device in the first queue; the stand's IR scripts set 1200 W (running) or 5 W (standby); its universal thermostat of Bestiarium Climate ("Stand AC N", "Stand cloud AC") reads this socket's power and runs the AC through a template switch over these IR scripts, as the home's scenes. its knob "IR lost" (`switch.mock_ac_N_ir_lost`, config) is an IR that does not reach the AC, the socket still working; its knob "IR hangs" (`switch.mock_ac_N_ir_hangs`, config) is an IR "on" that never ends while the knob is on (review 22, D3); the fault profile is the socket's (the power relay's) own (review 20, C7). `ac_4` is the cloud air conditioner of "Stand cloud AC" (DEV-011) |
 | `hisense_power` | Mock Hisense Power | 5–1200 W | Reliable | the power of the stand's Hisense (DEV-012): what it draws is set by the air conditioner `hisense` by its state; an "always on" device in the first queue, as `ac_1..4` |
 | `hisense_2_power` | Mock Hisense 2 Power | 5–1200 W | Reliable | the power of the second Hisense (DEV-013), the air conditioner thermostat's; as `hisense_power` |
 | `thermo_1..6` | Mock Thermometer 1–6 | — | — | thermostat inputs; `thermo_6` is the room of `hisense_2`, which warms or cools it |
@@ -271,18 +271,17 @@ the script fails if HA did not load them.
    thermostats; others are kept) with one entry (capacity 2, control
    settings: 2 attempts, so a dead switch is deferred in 2 minutes; the
    stepwise "off" 3 attempts a minute apart, so its whole chain takes 4
-   minutes; the recovery timeout 5 minutes) and thermostats "Stand AC 1–3" on
-   thermometers 1–3 and the virtual switches of AC 1–3 (each with its power
-   socket: the "Allowed" of its AC socket's device, DEV-010), each with a minimum
+   minutes; the recovery timeout 5 minutes) and five universal thermostats,
+   heating, each read by its socket's power (20 W), each with a minimum
    cycle duration of 1 minute (the pause after an "off" and the working time
    before a rotation, decision 29), so that a scenario shows its result
-   within 4 minutes of its button. Since DEV-011 the same entry has two
-   universal thermostats, heating, each read by its socket's power (20 W)
-   with the same minimum cycle: "Stand heater" (thermometer 4, the switch
-   of the free heater socket, 1500 W) and "Stand cloud AC" (thermometer 5,
-   the template switch "Stand cloud AC switch" made by the template
-   helper's own form, whose actions are the IR scripts of `ac_4`, as the
-   home's switches over Tuya scenes; made again on each run).
+   within 4 minutes of its button: "Stand AC 1–3" (thermometers 1–3) and
+   "Stand cloud AC" (thermometer 5), each on its template switch "Stand AC N
+   switch" / "Stand cloud AC switch" made by the template helper's own form,
+   whose actions are the IR scripts of `ac_1..4`, as the home's switches over
+   scenes (made again on each run), and "Stand heater" (thermometer 4, the switch of the
+   free heater socket, 1500 W). A universal thermostat has no socket of its
+   own: the stepwise "off" of Stand AC 1–3 ends with the event.
    The stand's Hisense units (DEV-012, DEV-013) come **before** the climate
    entry (its air conditioner thermostat needs one): Bestiarium IR is added
    if missing, and its subentries "Stand Hisense" and "Stand Hisense 2" made
@@ -311,8 +310,8 @@ the script fails if HA did not load them.
    | `thermostats_dead_switch` | reset; the IR of AC 1 lost ("IR lost"); the stand's loads not allowed (the load stays green); AC 1's room at 15 °C, the others at 21 °C, all heat to 25 °C (capacity 2), so AC 1 starts first: after 2 attempts (about 2 minutes) it is "Not responding" and AC 3 takes its place |
    | `thermostats_hung_command` | reset; the IR "on" of AC 3 never ends ("IR hangs"; AC 3, as AC 1 may be deferred by the dead switch scenario); the stand's loads not allowed; AC 3's room at 15 °C, the others at 21 °C, all heat to 25 °C, so AC 3 starts first (its start under way is not rotated out): past 2 attempts' time (110 s) it is "Not responding", its "off" overtakes the hung "on" |
    | `climate_rotation` | reset; the stand's loads not allowed; the three thermostats heat (capacity 2): after a minute (the stand thermostats' minimum cycle duration) the one past its time goes out and the waiting one starts — the "off" at once, the start once it fits (decision 32); the one turned out pauses a minute, so there is no cascade |
-   | `climate_switch_glitch` | no reset, in the zone as it is: the first running air conditioner draws its standby for 15 s, so its switch shows "off" for a moment (its power delay is 10 s): climate sends no command and keeps the arrangement (review 37, J1–J2); for an "off" that lasts, its IR "off" button, as a person with the remote |
-   | `climate_stuck_on` | reset; AC 1 the first to start (its room the coldest); once it runs, its IR is lost ("IR lost") and its room at 30 °C: the thermostat wants it off — "off" at once and twice more a minute apart, "Does not turn off" after a minute, the event "out of control" at 3 minutes, its socket ("Allowed" of `ac_1`) off and the event "power cut" at 4 (DEV-010) |
+   | `climate_switch_glitch` | no reset, in the zone as it is: the first air conditioner that draws power (its socket's sensor at 20 W or more) draws its standby for 15 s, so its thermostat reads "off" for a moment (its power delay is 10 s): climate sends no command and keeps the arrangement (review 37, J1–J2); for an "off" that lasts, its IR "off" button, as a person with the remote |
+   | `climate_stuck_on` | reset; AC 1 the first to start (its room the coldest); once it runs, its IR is lost ("IR lost") and its room at 30 °C: the thermostat wants it off — "off" at once and twice more a minute apart, "Does not turn off" after a minute, the event "out of control" at 3 minutes, no socket is cut (a universal thermostat has none; the cut is `ac_stepwise`'s) |
    | `climate_bypass_on_pause` | reset; the IR of AC 1 lost, capacity 1, only AC 1 wants heat (the other rooms at 30 °C, so no rotation takes it out): after 2 attempts "Not responding" (the script waits for it, 5 minutes at most, else stops); then a person turns it on with the remote (its power at 1200 W): it is turned off stepwise all the same, the deferral not lengthened |
    | `climate_red_entry` | reset (the thermostats off); the cooker pushes the grid 300 W into red for a minute (always on: the devices' red strategy never turns it off; up to 5500 W since DEV-010, 4200 W did not reach red from the reset), then back to 400 W: each air conditioner's IR "off" runs once (its script in the logbook), not every 5 s; no control state changes |
    | `thermostats_no_temperature` | reset; the stand's loads not allowed; AC 2's room at 15 °C, the others at 21 °C, all heat to 25 °C, so AC 2 starts first; 90 s later thermometer 2 "No data": after a minute AC 2 is off, its thermostat unavailable, "No temperature data" |
@@ -333,7 +332,7 @@ the script fails if HA did not load them.
    | `universal_manual` | scenario 1: reset; capacity 0; "Stand heater" in manual ("heat"): it starts all the same; a minute later the cooker pushes the grid into yellow: it goes on; a minute later the room at 22 °C: it stops by itself; then off |
    | `manual_red` | scenario 2: reset; "Stand heater" manual and running; the cooker pushes the grid 300 W into red: the thermostat is off at once, its heater the first to go off, the event `manual_turned_off` (`zone_entered`); the cooker back: the thermostat stays off |
    | `manual_on_in_red` | scenario 2: reset; red; "Stand heater" set to "heat": off at once, the heater never on, the event (`turned_on`) |
-   | `climate_coexistence` | scenario 9: reset; the stand's loads not allowed; AC 1 and AC 2 (virtual thermostats) and "Stand heater" (auto) want heat, capacity 2: two run; after the minimum cycle the rotation lets the waiting one in |
+   | `climate_coexistence` | scenario 9: reset; the stand's loads not allowed; AC 1, AC 2 and "Stand heater" in auto want heat, capacity 2: two run; after the minimum cycle the rotation lets the waiting one in |
    | `hisense_manual_modes` | scenario 5 (DEV-012): reset; the Hisense heats to 24 °C, 10 s later cools to 22 °C, then dry, fan only, the fan speed high, off: each a frame of its own (one in the emitter's logbook) and its power (1200, 1200, 300, 40, 40, 5 W) |
    | `hisense_display` | scenario 6 (DEV-012): reset; heat 24 °C; the display off (one display frame); the target 26 °C: two frames 3 s apart, the first only lights the display ("Last frame": only lit the display, then carried out); off: one frame |
    | `ac_auto` | scenario 3 (DEV-013): reset; room 6 at 18 °C, target 21, "Stand AC thermostat" in auto: one frame "heat 22 °C" (the margin), 1200 W, "Normal"; the room rises 0.6 °C a minute; at about 20.7 °C a frame "off", 5 W |

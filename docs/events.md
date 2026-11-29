@@ -312,7 +312,7 @@ The stepwise "off" ran out of attempts: the device still runs one interval after
 |---|---|---|
 | `thermostat` | `str \| null` | The thermostat's entity_id |
 | `switch_entity_id` | `str` | Its switch |
-| `power` | `float \| null` | What the switch's power sensor reads (its virtual switch's or the universal thermostat's), W; null without one |
+| `power` | `float \| null` | What the thermostat's power sensor reads, W; null without one |
 | `attempts` | `int` | The "off"s sent |
 
 ```yaml
@@ -323,7 +323,7 @@ trigger:
 
 ### `bestiarium_climate_power_cut`
 
-The stepwise "off" turned off the virtual switch's power socket, one interval after `switch_out_of_control` (FR-027.3). Fired after HA carried out the call. The thermostat never turns the socket back on.
+The stepwise "off" turned off the air conditioner thermostat's power socket, one interval after `switch_out_of_control` (FR-027.3). Fired after HA carried out the call. The thermostat never turns the socket back on.
 
 | Field | Type | Description |
 |---|---|---|

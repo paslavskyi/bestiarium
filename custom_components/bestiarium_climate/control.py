@@ -219,8 +219,7 @@ class ThermostatControl:
         self._sensor: str = subentry.data[CONF_TEMPERATURE_SENSOR]
         # The power the thermostat's form gives its heater, if any
         self.heater_power: float | None = subentry.data.get(CONF_HEATER_POWER)
-        # The thermostat's own power sensor (universal, air conditioner); else
-        # its virtual switch's
+        # The thermostat's power sensor, if it has one
         self._power_entity: str | None = subentry.data.get(CONF_POWER_ENTITY)
         # In the manual mode: what the temperature asks, the last command sent
         # and the thermostat's minimum cycle (FR-028)
@@ -296,25 +295,18 @@ class ThermostatControl:
 
     def measured_power(self) -> float | None:
         """Return what the switch's power sensor reads, if it has one."""
-        return switch_power(self._hass, self.switch, self._power_entity)
+        return switch_power(self._hass, self._power_entity)
 
     def follow_power(self) -> bool:
         """Find again what powers the switch; return whether it changed."""
-        power = power_supply(
-            self._hass, self.switch, self._power_entity, socket=self._socket
-        )
+        power = power_supply(self._hass, self.switch, self._power_entity, self._socket)
         changed, self.power = power != self.power, power
         return changed
 
     @property
     def socket(self) -> str | None:
-        """Return its own socket or its virtual switch's, if it has one."""
+        """Return its socket, if it has one."""
         return self.power.socket
-
-    @property
-    def socket_subentry_id(self) -> str | None:
-        """Return the subentry whose form sets the socket: its own, if it has one."""
-        return self.subentry_id if self._socket else None
 
     @property
     def no_temperature(self) -> bool:
@@ -442,7 +434,7 @@ class ThermostatControl:
 
         Wanted off while it heats, or its start sent (cut short: the
         compressor may have begun), the heater pauses from now, before its
-        switch shows it (a virtual switch shows its power a delay later);
+        switch shows it (a switch read by power shows it a delay later);
         turned off by another, from that "off". A new pause is shown.
         """
         if on != self.expected_on:

@@ -13,10 +13,7 @@ from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, STATE_UN
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from pytest_homeassistant.common import async_fire_time_changed
 
-from custom_components.bestiarium_climate.const import (
-    SUBENTRY_TYPE_THERMOSTAT,
-    SUBENTRY_TYPE_UNIVERSAL,
-)
+from custom_components.bestiarium_climate.const import SUBENTRY_TYPE_UNIVERSAL
 from custom_components.bestiarium_climate.switch_source import (
     EntitySwitch,
     PoweredSwitch,
@@ -79,7 +76,7 @@ async def test_entity_switch_reads_the_switch(
     hass: HomeAssistant, watched: Watched
 ) -> None:
     """On, off, and gone while missing, unavailable or unknown."""
-    source = watched.start(_subentry(SUBENTRY_TYPE_THERMOSTAT))
+    source = watched.start(_subentry(SUBENTRY_TYPE_UNIVERSAL))
     assert source.state() is None
     await watched.set(SWITCH, STATE_ON)
     assert source.state() == SwitchState(
@@ -139,7 +136,7 @@ async def test_powered_switch_gone_without_power_data_or_switch(
 async def test_on_change_tells_was_on_once_per_change(watched: Watched) -> None:
     """Off, on, off: two changes; a change of attributes only tells nothing."""
     await watched.set(SWITCH, STATE_OFF)
-    watched.start(_subentry(SUBENTRY_TYPE_THERMOSTAT))
+    watched.start(_subentry(SUBENTRY_TYPE_UNIVERSAL))
     await watched.set(SWITCH, STATE_ON)
     await watched.set(SWITCH, STATE_ON, friendly_name="Heater")
     await watched.set(SWITCH, STATE_OFF)
@@ -169,16 +166,15 @@ async def test_turn_calls_the_switch_service(
     hass.services.async_register("switch", "turn_on", record)
     hass.services.async_register("switch", "turn_off", record)
     await watched.set(SWITCH, STATE_OFF)
-    source = watched.start(_subentry(SUBENTRY_TYPE_THERMOSTAT))
+    source = watched.start(_subentry(SUBENTRY_TYPE_UNIVERSAL))
     await source.async_turn(on=True)
     await source.async_turn(on=False)
     assert calls == [("turn_on", SWITCH), ("turn_off", SWITCH)]
 
 
 async def test_factory_picks_the_source(hass: HomeAssistant) -> None:
-    """The old thermostat and a universal without power: the switch; with: power."""
+    """A universal without power: the switch; with: power."""
     for subentry, kind in (
-        (_subentry(SUBENTRY_TYPE_THERMOSTAT), EntitySwitch),
         (_subentry(SUBENTRY_TYPE_UNIVERSAL), EntitySwitch),
         (_subentry(SUBENTRY_TYPE_UNIVERSAL, power_entity=POWER), PoweredSwitch),
     ):

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextvars
-from collections import Counter
 from datetime import datetime, timedelta
 from functools import partial
 from typing import TYPE_CHECKING
@@ -45,7 +44,6 @@ from .const import (
     EVENT_DEVICE_ROTATED_OUT,
     EVENT_MANUAL_TURNED_OFF,
     ISSUE_SWITCH_IS_DEVICE,
-    ISSUE_SWITCH_SHARED,
     LARGE_HEATER_POWER_W,
     LOGGER,
     MODE_AC_LOAD_LIMITS,
@@ -72,7 +70,6 @@ from .devices import (
 )
 from .repairs import set_issue
 from .stepwise_actions import StepwiseActions
-from .switch_source import controlled_entity
 from .util import duration_dict_to_timedelta
 from .zone_rules import Candidate, ZoneInput, arrange_zone
 
@@ -86,41 +83,19 @@ if TYPE_CHECKING:
     from .data import BestiariumClimateConfigEntry
 
 
-def shared_switches(hass: HomeAssistant, *, besides: str | None = None) -> set[str]:
-    """Return the switches more than one thermostat controls (any climate entry)."""
-    targets = Counter(
-        controlled_entity(subentry.data)
-        for entry in hass.config_entries.async_entries(DOMAIN)
-        if entry.entry_id != besides
-        for subentry in entry.subentries.values()
-        if subentry.subentry_type in THERMOSTAT_TYPES
-    )
-    return {switch for switch, count in targets.items() if count > 1}
-
-
 def remove_stale_issues(
-    hass: HomeAssistant, entry_id: str, subentry_ids: set[str], *, removed: bool
+    hass: HomeAssistant, entry_id: str, subentry_ids: set[str]
 ) -> None:
-    """
-    Delete the Repairs issues whose thermostat, switch or entry is gone.
-
-    An issue of this entry names its thermostat or switch (subentry); a
-    shared switch's issue goes once no two thermostats share it.
-    """
-    shared = shared_switches(hass, besides=entry_id if removed else None)
+    """Delete the Repairs issues of this entry whose thermostat is gone."""
     for domain, issue_id in list(ir.async_get(hass).issues):
         if domain != DOMAIN:
             continue
         issue = ir.async_get(hass).async_get_issue(DOMAIN, issue_id)
         data = (issue.data if issue else None) or {}
-        if issue_id.startswith(f"{ISSUE_SWITCH_SHARED}_"):
-            stale = issue_id.removeprefix(f"{ISSUE_SWITCH_SHARED}_") not in shared
-        else:
-            stale = (
-                data.get("entry_id") == entry_id
-                and data.get("subentry_id") not in subentry_ids
-            )
-        if stale:
+        if (
+            data.get("entry_id") == entry_id
+            and data.get("subentry_id") not in subentry_ids
+        ):
             ir.async_delete_issue(hass, DOMAIN, issue_id)
 
 
@@ -140,7 +115,6 @@ class BalancingCoordinator:
         )
         self.controls: dict[str, ThermostatControl] = {}
         self._states: dict[str, ControlState] = {}
-        self._shared: set[str] = set()
         self._relays: set[str] = set()
         self._unsubscribe: list[CALLBACK_TYPE] = []
         # One cycle at a time; a request during one makes one more after it
@@ -187,7 +161,7 @@ class BalancingCoordinator:
 
     def start(self) -> None:
         """Follow the switches and the zones; balance every minute and on changes."""
-        self._report_shared_switches(force=True)
+        self._report_device_relays(force=True)
         for control in self.controls.values():
             control.async_start()
             self._states[control.subentry_id] = control.state
@@ -263,7 +237,7 @@ class BalancingCoordinator:
 
         Decide at once when a power relay changes its state, not its
         attributes. A switch's own change is its control's (SIGNAL_SWITCH_CHANGED):
-        the rotation changes, a virtual switch shows its "on" late, a person
+        the rotation changes, a switch read by power shows its "on" late, a person
         turns one on or off (an "off" by another gets no command until the
         tolerance confirms it).
         """
@@ -297,42 +271,27 @@ class BalancingCoordinator:
             self._follow_zones()
             self.async_request_balance()
 
-    def _report_shared_switches(self, *, force: bool = False) -> None:
+    def _report_device_relays(self, *, force: bool = False) -> None:
         """
-        Report the switches the balancer must leave alone, as Repairs issues.
+        Report a switch that is a Bestiarium Devices relay, as a Repairs issue.
 
-        One switch, one thermostat: a shared switch. One relay, one
-        integration: a switch that is a Bestiarium Devices relay (the
-        owner's rule, review 18). Their thermostats are left out of the
-        balancing (no command, no attempt) until fixed; a configuration made
-        before DEV-008 stage B may have them. Read every cycle: another entry
-        may share or free a switch.
+        One relay, one integration (the owner's rule, review 18): its
+        thermostat is left out of the balancing (no command, no attempt)
+        until fixed. Read every cycle: a device may take the relay later.
         """
-        shared = shared_switches(self._hass)
         relays = {
             control.switch
             for control in self.controls.values()
             if device_of_relay(self._hass, control.switch)
         }
-        if shared == self._shared and relays == self._relays and not force:
+        if relays == self._relays and not force:
             return
         if force:
             remove_stale_issues(
-                self._hass,
-                self._entry.entry_id,
-                set(self._entry.subentries),
-                removed=False,
+                self._hass, self._entry.entry_id, set(self._entry.subentries)
             )
-        self._shared, self._relays = shared, relays
+        self._relays = relays
         for control in self.controls.values():
-            set_issue(
-                self._hass,
-                f"{ISSUE_SWITCH_SHARED}_{control.switch}",
-                ISSUE_SWITCH_SHARED,
-                control.switch in shared,
-                placeholders={"switch": control.switch},
-                data={"switch": control.switch},
-            )
             device = device_of_relay(self._hass, control.switch)
             set_issue(
                 self._hass,
@@ -351,8 +310,8 @@ class BalancingCoordinator:
             )
 
     def _left_alone(self, control: ThermostatControl) -> bool:
-        """Return whether the switch is shared or a device relay: no command."""
-        return control.switch in self._shared or control.switch in self._relays
+        """Return whether the switch is a device relay: no command."""
+        return control.switch in self._relays
 
     def _control_changed(self, control: ThermostatControl) -> CALLBACK_TYPE:
         """Return the listener that rebalances when the control's state changes."""
@@ -378,16 +337,16 @@ class BalancingCoordinator:
 
         A cycle never waits for a switch: each command is its own task, so a
         slow switch (an IR remote) holds back neither the others nor the next
-        decisions, and a switch's sequence may call a climate service.
+        decisions, and a switch's script may call a climate service.
         """
         if self._stopped:
             return
         if self._cycling:
             self._pending = True
             return
-        # Not a step of the script that asked (a virtual switch's sequence
+        # Not a step of the script that asked (a template switch's script
         # changing a power): its commands, events and timers carry no script
-        # stack, else HA refuses another switch's sequence as a recursion
+        # stack, else HA refuses another switch's script as a recursion
         contextvars.Context().run(self._cycles)
 
     def _cycles(self) -> None:
@@ -402,7 +361,7 @@ class BalancingCoordinator:
 
     def _cycle(self, now: datetime) -> None:
         """Allocate the capacity by the zone, then send the switches."""
-        self._report_shared_switches()
+        self._report_device_relays()
         self._actions.report_gone_sockets(self.controls.values())
         zone = self._zone()
         thermostats = self._thermostats()
@@ -564,8 +523,8 @@ class BalancingCoordinator:
 
         Return the manual thermostats the zone turns off first (FR-029).
 
-        Those that do not work (idle, off), whose switch is gone, shared or
-        does not respond, or that have no temperature get nothing: their
+        Those that do not work (idle, off), whose switch is gone, a device
+        relay or does not respond, or that have no temperature get nothing: their
         place goes to the others. A deficit is the normal state of a home
         that needs Bestiarium Climate: the ones that worked least go first.
 
@@ -747,8 +706,8 @@ class BalancingCoordinator:
         """
         Return the power of the thermostat's heater, and where it comes from.
 
-        The expected power of the Bestiarium device that powers its virtual
-        switch; else the power in the thermostat's form; else a large heater.
+        The expected power of the Bestiarium device that powers its switch;
+        else the power in the thermostat's form; else a large heater.
         """
         device = control.power.device
         if device is not None and (power := expected_power(self._hass, device)):
@@ -759,7 +718,7 @@ class BalancingCoordinator:
 
     def _measured_power(self, control: ThermostatControl) -> float:
         """
-        Return what a heater draws now: the power of its virtual switch.
+        Return what a heater draws now: what its power sensor reads.
 
         A running air conditioner idling draws less than its expected power,
         and frees only that; a switch without a power sensor, the expected.
