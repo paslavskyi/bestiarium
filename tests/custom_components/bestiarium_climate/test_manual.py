@@ -54,6 +54,22 @@ async def test_manual_heats_by_temperature_alone(floors: Floors) -> None:
     ]
 
 
+async def test_manual_heats_until_the_target(floors: Floors) -> None:
+    """Target 21, tolerance 0.3: on below 20.7, on through the band, off at 21."""
+    await _manual(floors)
+    for room, on in (("20.8", False), ("20.6", True), ("20.8", True), ("20.9", True)):
+        await _temperatures(floors, floor_1=room)
+        await floors.tick(MINUTE)
+        assert ("floor_1" in floors.on()) is on, room
+    await _temperatures(floors, floor_1="21.0")
+    await floors.tick(MINUTE)
+    assert "floor_1" not in floors.on()
+    assert [c for c in floors.calls if c[1] == "floor_1"] == [
+        ("turn_on", "floor_1"),
+        ("turn_off", "floor_1"),
+    ]
+
+
 async def test_manual_holds_no_place(floors: Floors) -> None:
     """Capacity 1 taken by another: the manual one heats as well."""
     await _manual(floors, capacity=1)

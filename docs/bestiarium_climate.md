@@ -107,8 +107,8 @@ PLATFORMS = [Platform.CLIMATE, Platform.NUMBER, Platform.SELECT, Platform.SENSOR
     "temperature_sensor": str,           # Entity ID of temperature sensor
     "target_switch": str,                # Entity ID of the switch this thermostat controls
     "thermostat_mode": "heating" | "cooling",  # ClimateMode: what auto and the manual mode do
-    "cold_tolerance": float,             # °C below target before heating starts (default 0.3)
-    "hot_tolerance": float,              # °C above target before cooling starts (default 0.3)
+    "cold_tolerance": float,             # °C below the target where heating starts; it stops at the target (default 0.3)
+    "hot_tolerance": float,              # °C above the target where cooling starts; it stops at the target (default 0.3)
     "min_cycle_duration": dict | None,   # Optional duration dict (hours/minutes/seconds)
     "heater_power": float,               # Optional — W, for the fit check; empty: the device's expected power, else 2000
     "min_temp": float | None,            # Optional minimum setpoint
@@ -226,15 +226,17 @@ Class: `VirtualThermostat(ClimateEntity, RestoreEntity)` — the base of `Univer
 
 ### Key Behavior
 
-- Tracks the temperature sensor; `hvac_action` is HEATING / COOLING when the temperature is beyond the target and the tolerance, IDLE otherwise, OFF when the mode is off.
+- Tracks the temperature sensor; `hvac_action` is HEATING / COOLING while the temperature asks for work, IDLE otherwise, OFF when the mode is off.
+- **Two thresholds** (DEV-021, FR-039): a cycle of heating starts below the target minus `cold_tolerance` and goes on until the temperature reaches the target (`current ≥ target` ends it); cooling starts above the target plus `hot_tolerance` and goes on down to the target. A sensor jittering at the start threshold neither starts nor ends a cycle. The demand of both thermostats is this one (`VirtualThermostat._temperature_demand`), the universal thermostat's manual mode included; the air conditioner thermostat's manual modes do not use it.
+- **What starts a new cycle**: a real change of the mode — leaving off (also after the zone turned it off) or auto ↔ manual; the same mode set again changes nothing — and a change of the air conditioner thermostat's "Auto mode". A new target or preset only moves the thresholds: a running cycle goes on to the new target (a target at or below the room ends it at once), and with no cycle a new one starts only beyond the new target and the tolerance. Without a temperature (none yet, or a reading missing) nothing is decided: the cycle is kept.
 - A missing reading keeps the last temperature: the thermostat's control (below) decides when the temperature is gone too long. Then the climate entity is **unavailable** (`available = False`) and the thermostat leaves the rotation.
 - Presets set the target; `none` leaves a preset and goes back to the target set before it (`saved_temperature`, kept in the Store — before DEV-008 it was read on restore but never written).
-- It asks the balancer for an immediate cycle on a change of mode, target or demand.
+- It asks the balancer for an immediate cycle on a change of mode, target or demand; every new reading, target or preset is written to its state at once, also while the action stays the same.
 - Its state holds only climate data: the balancer's internals (`expected_switch_state`, tries, deferral) are not attributes (DEV-008 stage B; they lived in the history).
 
 ### State Restoration
 
-`RestoreEntity` restores the HVAC mode, the target and the preset — from its extra data (`extra_restore_state_data`), because a thermostat unavailable at shutdown (no temperature) has a state without attributes. The rest lives in the Store `bestiarium_climate.thermostats` (`ThermostatMemory`, by subentry id): `saved_temperature` of the thermostat, and `expected_on`, `expected_changed_at`, `tries`, `deferred_until` of its control.
+`RestoreEntity` restores the HVAC mode, the target, the preset and the cycle of the demand (`demand`; kept without it, as before DEV-021, there is none) — from its extra data (`extra_restore_state_data`), because a thermostat unavailable at shutdown (no temperature) has a state without attributes. The rest lives in the Store `bestiarium_climate.thermostats` (`ThermostatMemory`, by subentry id): `saved_temperature` of the thermostat, and `expected_on`, `expected_changed_at`, `tries`, `deferred_until` of its control.
 
 ---
 
@@ -254,7 +256,7 @@ Class: `VirtualThermostat(ClimateEntity, RestoreEntity)` — the base of `Univer
 
 **Its switch's state** — with a power sensor, read from it by `PowerReading` (its threshold, hysteresis, delay and tolerance, `power_reading.py`): a cloud or template switch may show a state it does not have; the switch is gone only while its entity is missing or `unavailable` — an optimistic template switch over scenes is `unknown` until its first command, and that is no problem (DEV-011 review 1, R1); no power data past the tolerance is "Switch unavailable". Without a power sensor, the switch's own state. The power for the fit check and "No power" is that of the Bestiarium device whose power sensor is the thermostat's, else `heater_power`, else 2000 W. It has **no socket**: the stepwise "off" ends with the event `switch_out_of_control` (its `power` from the thermostat's sensor), there is no step "socket".
 
-**The manual mode** (FR-028): the balancer gives it no place in the capacity and leaves it alone in green, yellow, the pause and no data. A command goes once per change of what the temperature asks (the first in manual: only if the switch reads otherwise), not counted: no attempts, no "Not responding", no deferral, no stepwise "off"; a switch a person turns off is not turned on again until the demand changes. The thermostat's own minimum cycle duration holds as in HA's thermostat: the switch changes no sooner after its last change (the default pause of 5 minutes does not apply here). "Switch unavailable" and "No temperature data" are still shown. Back to `auto` with its switch running, it is a running heater, not a new start, if a place is free — counted by the capacity alone, not by the zone or the fit (the owner's answer 5, DEV-011): no command, no pause, no fit check, in yellow too; without a free place it is turned off stepwise, as any switch that runs while wanted off (the owner, DEV-011).
+**The manual mode** (FR-028): the balancer gives it no place in the capacity and leaves it alone in green, yellow, the pause and no data. What the temperature asks has the two thresholds of auto (on below the target minus the tolerance, off at the target; DEV-021, the owner). A command goes once per change of what the temperature asks (the first in manual: only if the switch reads otherwise), not counted: no attempts, no "Not responding", no deferral, no stepwise "off"; a switch a person turns off is not turned on again until the demand changes. The thermostat's own minimum cycle duration holds as in HA's thermostat: the switch changes no sooner after its last change (the default pause of 5 minutes does not apply here). "Switch unavailable" and "No temperature data" are still shown. Back to `auto` with its switch running, it is a running heater, not a new start, if a place is free — counted by the capacity alone, not by the zone or the fit (the owner's answer 5, DEV-011): no command, no pause, no fit check, in yellow too; without a free place it is turned off stepwise, as any switch that runs while wanted off (the owner, DEV-011).
 
 **Manual first in red and the overload** (FR-029, step 1; the owner, SRC-167): in every cycle of red or the overload `zone_rules.arrange_zone` returns every manual thermostat in `manual_off`, and the balancer turns each off before the other rules of the zone: its mode becomes `off` (it stays off until a person turns it on), its "off" goes at once — before the entry's "off"s outside the attempts and before the queue of red — and the event `bestiarium_climate_manual_turned_off` fires with `cause` `zone_entered` (the cycle of the entry) or `turned_on` (a person turned it on in red: it goes off at once, its "on" never sent). The pause and no data between red and the overload are no new entry. Then it is an ordinary thermostat in `off`: a switch that goes on running is turned off stepwise, its steps a cycle apart in red.
 
@@ -430,6 +432,7 @@ Coverage:
 - Thermostat creation from subentry
 - Temperature tracking updates current_temp and hvac_action
 - IDLE hvac_action when temp meets target
+- The two thresholds: heating starts below the target minus the cold tolerance and goes on until the target, none starts in the band; cooling likewise; a lower target ends it, a new target or preset keeps the cycle, off or a new mode starts a new one; a missing reading keeps it; it survives a restart and a reload, old restore data has none; inside a cycle each reading and target reaches the state
 - No balancer internals in the attributes; the target before a preset survives a reload
 - Set hvac_mode updates state
 
@@ -450,7 +453,7 @@ Coverage:
 ### `test_balancer.py`
 - Three heaters, capacity 2: two on; a dead switch is deferred and the third takes its place, one warning
 - A refused command does not stop the other switches
-- No temperature for more than a minute: off, unavailable, its place to another; back after the hysteresis
+- No temperature for more than a minute: off, unavailable, its place to another; back after the hysteresis, in the band below the target still in its cycle
 - The capacity entity applies at once; nothing repeats every minute; no internals in the attributes; a deferral survives a reload
 - The entry to red: an "off" to each switch that reads off, once per entry (not red to overload; again after leaving), no attempt, no state; a stepwise "off" under way makes its next attempt now
 - The deferral's "off" goes once while it runs, not again by the entry to red; with one attempt an "on" of a minute is no problem, one hung past 90 s is
@@ -463,11 +466,12 @@ Coverage:
 
 ### `test_universal.py`
 - Auto heats and stops; its modes; its device; a waiting one is brought in by the rotation, and its "off" frees its place
+- A sensor jittering at the start threshold keeps the heater on until the target; a waiting heater whose room warmed into the band still waits for its turn
 - The stepwise "off" without the step "socket", the event's power from its sensor; the device of its power sensor counts for "No power"; auto restored
 - Read by power: an optimistic switch is not "on" until its power shows it; a dip shorter than the delay changes nothing; no power data is "Switch unavailable"; an "off" by another read from power is no attempt
 
 ### `test_manual.py`
-- The manual mode heats by temperature alone, holds no place, is left alone in yellow, the pause and no data; one command per change of demand, never "Not responding"; its minimum cycle; back to auto with or without a place
+- The manual mode heats by temperature alone, until the target, holds no place, is left alone in yellow, the pause and no data; one command per change of demand, never "Not responding"; its minimum cycle; back to auto with or without a place
 - Red and the overload turn it off first, its mode off, the event; it stays off after red; turned on in red it goes off at once (`turned_on`); the pause between red and the overload is no entry; restored in red; a switch that goes on running is turned off stepwise
 
 ### `test_switch_source.py`
@@ -476,6 +480,7 @@ Coverage:
 ### `test_ac_thermostat.py`
 - Auto heats to the target plus the margin, cools to the target minus it ("Auto mode", kept across a restart); the modes and speeds are the air conditioner's; auto without its mode is idle
 - The speed goes with "on"; a start not confirmed by power is an attempt; the setpoint rounded and clamped; a setting it never takes goes once, "normal"; a new target at once; a change past the thermostat restored; nothing after a restart; the air conditioner unavailable; one capacity with a universal thermostat; a renamed air conditioner or socket followed
+- A sensor jittering at the start threshold sends no "off" until the target; cooling goes on until the target; a new "Auto mode" starts a new cycle; the cycle survives a restart with the air conditioner loaded late
 - Idling at 40 W holds the place; a dip below the threshold shorter than a step changes nothing, a whole step is off by another; idling does not end the stepwise "off"; the socket cut; off with the air conditioner turned on past it; a gone socket is the AC thermostat's issue
 
 ### `test_ac_manual.py`
