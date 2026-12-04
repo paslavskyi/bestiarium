@@ -253,3 +253,221 @@ async def test_temperatures_unchanged(
     assert attributes["temperature"] == 23
     assert attributes["min_temp"] == 16
     assert attributes["max_temp"] == 28
+
+
+# The cycle of the temperature demand (DEV-021, FR-039): it starts beyond the
+# target and the tolerance and goes on until the temperature reaches the target
+
+
+async def _service(hass: HomeAssistant, service: str, entity_id: str, **data) -> None:
+    await hass.services.async_call(
+        "climate", service, {"entity_id": entity_id, **data}, blocking=True
+    )
+    await hass.async_block_till_done()
+
+
+async def _thermostat(
+    hass: HomeAssistant, entry, *, room: str = "21", target: float = 20, **data
+) -> str:
+    """Set the thermostat up in auto to the target; return its entity_id."""
+    entry.subentries["thermo_01"].data.update(data)
+    hass.states.async_set("sensor.temp", room)
+    hass.states.async_set("switch.room", "off")
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    entity_id = hass.states.async_all("climate")[0].entity_id
+    await _service(hass, "set_temperature", entity_id, temperature=target)
+    await _service(hass, "set_hvac_mode", entity_id, hvac_mode=HVACMode.AUTO)
+    return entity_id
+
+
+def _action(hass: HomeAssistant, entity_id: str) -> str:
+    return hass.states.get(entity_id).attributes["hvac_action"]
+
+
+async def _actions(hass: HomeAssistant, entity_id: str, *rooms: str) -> list[str]:
+    """Show the room temperatures one by one; return the action after each."""
+    actions = []
+    for room in rooms:
+        hass.states.async_set("sensor.temp", room)
+        await hass.async_block_till_done()
+        actions.append(_action(hass, entity_id))
+    return actions
+
+
+async def test_heating_starts_below_the_target_minus_the_cold_tolerance(
+    hass: HomeAssistant, climate_entry_with_thermostat
+) -> None:
+    """Target 20, cold tolerance 0.5: idle at 19.6, heating at 19.4."""
+    entity_id = await _thermostat(
+        hass, climate_entry_with_thermostat, cold_tolerance=0.5
+    )
+    assert await _actions(hass, entity_id, "19.6", "19.4") == ["idle", "heating"]
+
+
+async def test_heating_goes_on_until_the_target(
+    hass: HomeAssistant, climate_entry_with_thermostat
+) -> None:
+    """Heating from 19.4 goes on above 19.5; it ends at 20 exactly."""
+    entity_id = await _thermostat(
+        hass, climate_entry_with_thermostat, cold_tolerance=0.5
+    )
+    assert await _actions(hass, entity_id, "19.4", "19.7", "19.9", "20.0") == [
+        "heating",
+        "heating",
+        "heating",
+        "idle",
+    ]
+
+
+async def test_no_new_heating_inside_the_band(
+    hass: HomeAssistant, climate_entry_with_thermostat
+) -> None:
+    """Between the target minus the tolerance and the target, none starts."""
+    entity_id = await _thermostat(
+        hass, climate_entry_with_thermostat, room="20.2", cold_tolerance=0.5
+    )
+    assert await _actions(hass, entity_id, "19.8", "19.6", "19.4", "20.0", "19.8") == [
+        "idle",
+        "idle",
+        "heating",
+        "idle",
+        "idle",
+    ]
+
+
+async def test_cooling_starts_above_the_hot_tolerance_and_goes_to_the_target(
+    hass: HomeAssistant, climate_entry_with_thermostat
+) -> None:
+    """Target 24, hot tolerance 0.5: cooling from 24.6 down to 24."""
+    entity_id = await _thermostat(
+        hass,
+        climate_entry_with_thermostat,
+        room="23",
+        target=24,
+        thermostat_mode="cooling",
+        hot_tolerance=0.5,
+    )
+    assert await _actions(hass, entity_id, "24.4", "24.6", "24.2", "24.0", "24.2") == [
+        "idle",
+        "cooling",
+        "cooling",
+        "idle",
+        "idle",
+    ]
+
+
+async def _heating_in_the_band(hass: HomeAssistant, entry, **data) -> str:
+    """Target 20, tolerance 0.3: heating started at 19.4, the room now 19.8."""
+    entity_id = await _thermostat(hass, entry, room="19.4", **data)
+    assert await _actions(hass, entity_id, "19.8") == ["heating"]
+    return entity_id
+
+
+async def test_a_target_below_the_room_ends_the_heating(
+    hass: HomeAssistant, climate_entry_with_thermostat
+) -> None:
+    """The target lowered to the room's temperature: idle at once."""
+    entity_id = await _heating_in_the_band(hass, climate_entry_with_thermostat)
+    await _service(hass, "set_temperature", entity_id, temperature=19.8)
+    assert _action(hass, entity_id) == "idle"
+
+
+async def test_a_new_target_keeps_the_cycle(
+    hass: HomeAssistant, climate_entry_with_thermostat
+) -> None:
+    """Heating: a higher target is heated to; idle: a new target starts none."""
+    entity_id = await _heating_in_the_band(hass, climate_entry_with_thermostat)
+    await _service(hass, "set_temperature", entity_id, temperature=21)
+    assert await _actions(hass, entity_id, "20.9", "21.0") == ["heating", "idle"]
+    await _service(hass, "set_temperature", entity_id, temperature=21.2)
+    assert _action(hass, entity_id) == "idle"
+
+
+async def test_a_preset_keeps_the_cycle(
+    hass: HomeAssistant, climate_entry_with_thermostat
+) -> None:
+    """A preset and back change the target only: heating goes on until it."""
+    entity_id = await _heating_in_the_band(
+        hass, climate_entry_with_thermostat, comfort_temp=21.0
+    )
+    await _service(hass, "set_preset_mode", entity_id, preset_mode="comfort")
+    assert await _actions(hass, entity_id, "19.9") == ["heating"]
+    await _service(hass, "set_preset_mode", entity_id, preset_mode="none")
+    assert await _actions(hass, entity_id, "19.9", "20.0") == ["heating", "idle"]
+
+
+async def test_off_and_back_starts_a_new_cycle(
+    hass: HomeAssistant, climate_entry_with_thermostat
+) -> None:
+    """Heating in the band, off, auto again: idle until below the tolerance."""
+    entity_id = await _heating_in_the_band(hass, climate_entry_with_thermostat)
+    await _service(hass, "set_hvac_mode", entity_id, hvac_mode=HVACMode.OFF)
+    await _service(hass, "set_hvac_mode", entity_id, hvac_mode=HVACMode.AUTO)
+    assert await _actions(hass, entity_id, "19.8", "19.6") == ["idle", "heating"]
+
+
+async def test_a_mode_change_starts_a_new_cycle(
+    hass: HomeAssistant, climate_entry_with_thermostat
+) -> None:
+    """Auto to manual heat in the band: a new cycle; the same mode again: none."""
+    entity_id = await _heating_in_the_band(hass, climate_entry_with_thermostat)
+    await _service(hass, "set_hvac_mode", entity_id, hvac_mode=HVACMode.AUTO)
+    assert _action(hass, entity_id) == "heating"
+    await _service(hass, "set_hvac_mode", entity_id, hvac_mode=HVACMode.HEAT)
+    assert _action(hass, entity_id) == "idle"
+
+
+async def test_a_missing_reading_keeps_the_cycle(
+    hass: HomeAssistant, climate_entry_with_thermostat
+) -> None:
+    """The sensor unavailable: the last reading counts; back in the band: heating."""
+    entity_id = await _heating_in_the_band(hass, climate_entry_with_thermostat)
+    assert await _actions(hass, entity_id, STATE_UNAVAILABLE, "19.9") == [
+        "heating",
+        "heating",
+    ]
+
+
+def _kept(**extra: object) -> tuple[State, dict[str, object]]:
+    return (
+        State("climate.room_thermostat", "auto"),
+        {"hvac_mode": "auto", "temperature": 20.0, "preset_mode": None, **extra},
+    )
+
+
+async def test_the_cycle_survives_a_restart(
+    hass: HomeAssistant, climate_entry_with_thermostat
+) -> None:
+    """Heating in the band at shutdown: heating after the start, until 20."""
+    mock_restore_cache_with_extra_data(hass, [_kept(demand=True)])
+    hass.states.async_set("sensor.temp", "19.8")
+    hass.states.async_set("switch.room", "off")
+    await hass.config_entries.async_setup(climate_entry_with_thermostat.entry_id)
+    await hass.async_block_till_done()
+    assert _action(hass, "climate.room_thermostat") == "heating"
+    assert await _actions(hass, "climate.room_thermostat", "20.0") == ["idle"]
+
+
+async def test_old_restore_data_starts_without_a_cycle(
+    hass: HomeAssistant, climate_entry_with_thermostat
+) -> None:
+    """Kept before the cycle was: the mode and target come back, no cycle."""
+    mock_restore_cache_with_extra_data(hass, [_kept()])
+    hass.states.async_set("sensor.temp", "19.8")
+    hass.states.async_set("switch.room", "off")
+    await hass.config_entries.async_setup(climate_entry_with_thermostat.entry_id)
+    await hass.async_block_till_done()
+    state = hass.states.get("climate.room_thermostat")
+    assert (state.state, state.attributes["temperature"]) == ("auto", 20.0)
+    assert state.attributes["hvac_action"] == "idle"
+
+
+async def test_the_cycle_survives_a_reload(
+    hass: HomeAssistant, climate_entry_with_thermostat
+) -> None:
+    """Heating in the band, the entry reloaded: still heating."""
+    entity_id = await _heating_in_the_band(hass, climate_entry_with_thermostat)
+    await hass.config_entries.async_reload(climate_entry_with_thermostat.entry_id)
+    await hass.async_block_till_done()
+    assert _action(hass, entity_id) == "heating"

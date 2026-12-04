@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import random
 from typing import Any
 
 import pytest
@@ -267,3 +268,47 @@ async def test_a_switch_unavailable_is_gone_even_with_power(floors: Floors) -> N
     floors.hass.states.async_set("switch.floor_1", STATE_UNAVAILABLE)
     await floors.tick(3 * MINUTE)
     assert floors.state("floor_1") == "switch_unavailable"
+
+
+# The thermostats heat until the target (DEV-021, FR-039): target 21, the
+# default cold tolerance 0.3, so a cycle starts below 20.7
+
+
+async def test_a_jittering_sensor_keeps_the_heater_on(floors: Floors) -> None:
+    """
+    A sensor jittering by 0.1 around 20.7 every 5-20 s: the heater stays on.
+
+    Not one "off" for half an hour; at 21 it goes off by the usual rules.
+    """
+    await floors.setup(capacity=3)
+    await _temperatures(floors, floor_1="20.6")
+    await floors.tick(MINUTE)
+    assert "floor_1" in floors.on()
+    floors.calls.clear()
+    jitter = random.Random(39)  # noqa: S311
+    elapsed = 0
+    while elapsed < 30 * MINUTE:
+        await _temperatures(floors, floor_1=jitter.choice(["20.6", "20.7", "20.8"]))
+        seconds = jitter.randint(5, 20)
+        await floors.tick(seconds, step=seconds)
+        elapsed += seconds
+        assert "floor_1" in floors.on()
+    assert ("turn_off", "floor_1") not in floors.calls
+    await _temperatures(floors, floor_1="21.0")
+    await floors.tick(MINUTE)
+    assert "floor_1" not in floors.on()
+
+
+async def test_a_heater_in_the_band_waits_for_its_turn(floors: Floors) -> None:
+    """Capacity 1: a waiting heater whose room warmed into the band still waits."""
+    await floors.setup(capacity=1)
+    await _temperatures(floors, floor_2="22", floor_3="22")
+    await floors.tick(6 * MINUTE)
+    assert floors.on() == {"floor_1"}
+    await _temperatures(floors, floor_2="18")
+    await floors.tick(MINUTE)
+    await _temperatures(floors, floor_2="20.8")
+    await floors.tick(MINUTE)
+    assert floors.on() == {"floor_1"}
+    await floors.tick(11 * MINUTE)
+    assert floors.on() == {"floor_2"}

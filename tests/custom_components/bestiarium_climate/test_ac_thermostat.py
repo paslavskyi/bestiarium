@@ -11,6 +11,7 @@ off). The thermostat confirms by power; the climate is never the proof.
 
 from __future__ import annotations
 
+import random
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -701,3 +702,81 @@ async def test_the_same_override_twice_is_repaired_twice(units: Units) -> None:
         await units.tick(MINUTE)
         assert units.frames("ac_1")[-1] == HEAT_22
     assert units.frames("ac_1").count(HEAT_22) == 3
+
+
+# The thermostats heat until the target (DEV-021, FR-039): target 21, the
+# tolerances 0.3
+
+
+async def test_a_jittering_sensor_keeps_the_ac_running(units: Units) -> None:
+    """
+    The room jittering by 0.1 around 20.7 every 5-20 s: no "off" until 21.
+
+    The case of a weak sensor at the threshold: the AC got "on" and "off"
+    in turn, each a minute or two apart.
+    """
+    await units.setup()
+    await units.temperatures(ac_1="20.6")
+    await units.tick(MINUTE)
+    jitter = random.Random(39)  # noqa: S311
+    elapsed = 0
+    while elapsed < 30 * MINUTE:
+        await units.temperatures(ac_1=jitter.choice(["20.6", "20.7", "20.8"]))
+        seconds = jitter.randint(5, 20)
+        await units.tick(seconds, step=seconds)
+        elapsed += seconds
+    assert units.frames("ac_1") == [HEAT_22]
+    assert units.running() == {"ac_1"}
+    await units.temperatures(ac_1="21.0")
+    await units.tick(MINUTE)
+    assert units.frames("ac_1")[-1] == OFF
+
+
+async def test_auto_cooling_goes_on_until_the_target(units: Units) -> None:
+    """Auto mode "cooling", target 23: cooling from 26 goes on at 23.2, off at 23."""
+    await units.setup()
+    await units.temperatures(ac_1="21")
+    await units.tick(MINUTE)
+    await units.select_auto_mode("ac_1", "cooling")
+    await units.target("ac_1", 23)
+    await units.temperatures(ac_1="26")
+    await units.tick(6 * MINUTE)
+    cool_22 = ("set_temperature", {"hvac_mode": "cool", "temperature": 22})
+    assert units.frames("ac_1")[-1] == cool_22
+    await units.temperatures(ac_1="23.2")
+    await units.tick(MINUTE)
+    assert units.frames("ac_1")[-1] == cool_22
+    await units.temperatures(ac_1="23.0")
+    await units.tick(MINUTE)
+    assert units.frames("ac_1")[-1] == OFF
+
+
+async def test_an_auto_mode_change_starts_a_new_cycle(
+    hass: HomeAssistant, units: Units
+) -> None:
+    """Heating in the band; cooling and heating again: idle until below 20.7."""
+    await units.setup()
+    await units.temperatures(ac_1="20.8")
+    assert hass.states.get(units.climate("ac_1")).attributes["hvac_action"] == (
+        "heating"
+    )
+    await units.select_auto_mode("ac_1", "cooling")
+    await units.select_auto_mode("ac_1", "heating")
+    assert hass.states.get(units.climate("ac_1")).attributes["hvac_action"] == "idle"
+
+
+async def test_the_cycle_survives_a_restart_before_the_ac_loads(
+    hass: HomeAssistant, units: Units
+) -> None:
+    """Heating in the band; after a restart the AC loads late: the cycle goes on."""
+    await units.setup()
+    await units.temperatures(ac_1="20.8")
+    ac = hass.states.get("climate.ac_1")
+    hass.states.async_remove("climate.ac_1")
+    await units.reload()
+    assert hass.states.get(units.climate("ac_1")).attributes["hvac_action"] == "idle"
+    hass.states.async_set("climate.ac_1", ac.state, ac.attributes)
+    await hass.async_block_till_done()
+    assert hass.states.get(units.climate("ac_1")).attributes["hvac_action"] == (
+        "heating"
+    )

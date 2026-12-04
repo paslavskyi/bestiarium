@@ -307,10 +307,15 @@ async def test_no_temperature_is_out_of_rotation(floors: Floors) -> None:
     assert first not in floors.on()
     assert len(floors.on()) == 2
 
-    floors.hass.states.async_set(f"sensor.{first}_temperature", "18")
+    # Back in the band below the target: the cycle it was in goes on
+    floors.hass.states.async_set(f"sensor.{first}_temperature", "20.8")
     await floors.tick(2 * MINUTE)
     assert floors.state(first) == "normal"
-    assert floors.hass.states.get(floors.climate(first)).state == "auto"
+    thermostat = floors.hass.states.get(floors.climate(first))
+    assert (thermostat.state, thermostat.attributes["hvac_action"]) == (
+        "auto",
+        "heating",
+    )
 
 
 async def test_capacity_entity_applies_at_once(floors: Floors) -> None:
