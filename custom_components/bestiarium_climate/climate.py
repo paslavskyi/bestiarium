@@ -150,6 +150,8 @@ class VirtualThermostat(ClimateEntity, RestoreEntity):
 
         self._cur_temp: float | None = None
         self._target_temp: float | None = None
+        # A cycle the temperature started: it goes on until the target
+        self._demand = False
         self._saved_target_temp: float | None = None
         self._attr_hvac_mode = HVACMode.OFF
         self._attr_preset_mode = None
@@ -161,19 +163,14 @@ class VirtualThermostat(ClimateEntity, RestoreEntity):
         """Recalculate and store hvac_action from temperature demand."""
         current_hvac_action = self._attr_hvac_action
         if self._attr_hvac_mode == HVACMode.OFF:
+            self._demand = False
             self._attr_hvac_action = HVACAction.OFF
-        elif self._ac_mode:
-            self._attr_hvac_action = (
-                HVACAction.COOLING
-                if self._temperature_demand_cool()
-                else HVACAction.IDLE
-            )
+        elif (demand := self._temperature_demand()) is None:
+            self._attr_hvac_action = HVACAction.IDLE
         else:
-            self._attr_hvac_action = (
-                HVACAction.HEATING
-                if self._temperature_demand_heat()
-                else HVACAction.IDLE
-            )
+            self._demand = demand
+            working = HVACAction.COOLING if self._ac_mode else HVACAction.HEATING
+            self._attr_hvac_action = working if demand else HVACAction.IDLE
         return current_hvac_action != self._attr_hvac_action
 
     def _write_state_and_should_rebalance(self) -> bool:
@@ -196,17 +193,20 @@ class VirtualThermostat(ClimateEntity, RestoreEntity):
     current_temperature = native_current_temperature  # for HA 2026.10
     target_temperature = native_target_temperature  # for HA 2026.10
 
-    def _temperature_demand_heat(self) -> bool:
-        """Return whether heating is needed (current temp below target - cold_tol)."""
-        if self._target_temp is None or self._cur_temp is None:
-            return False
-        return self._cur_temp < self._target_temp - self._cold_tolerance
+    def _temperature_demand(self) -> bool | None:
+        """
+        Return whether the temperature asks to heat (cool); None without data.
 
-    def _temperature_demand_cool(self) -> bool:
-        """Return whether cooling is needed (current temp above target + hot_tol)."""
+        A cycle starts beyond the target and the tolerance, and goes on until
+        the temperature reaches the target.
+        """
         if self._target_temp is None or self._cur_temp is None:
-            return False
-        return self._cur_temp > self._target_temp + self._hot_tolerance
+            return None
+        if self._ac_mode:
+            band = 0 if self._demand else self._hot_tolerance
+            return self._cur_temp > self._target_temp + band
+        band = 0 if self._demand else self._cold_tolerance
+        return self._cur_temp < self._target_temp - band
 
     @property
     def hvac_action(self) -> HVACAction | None:
@@ -280,7 +280,9 @@ class VirtualThermostat(ClimateEntity, RestoreEntity):
             self._request_balance()
 
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
-        """Set HVAC mode (heat/cool/off)."""
+        """Set HVAC mode (heat/cool/off); a new mode starts a new cycle."""
+        if hvac_mode != self._attr_hvac_mode:
+            self._demand = False
         self._attr_hvac_mode = hvac_mode
         self._update_hvac_action()
         self.async_write_ha_state()
@@ -316,21 +318,23 @@ class VirtualThermostat(ClimateEntity, RestoreEntity):
 
     @property
     def extra_restore_state_data(self) -> RestoredExtraData:
-        """Keep the mode, the target and the preset, also while unavailable."""
+        """Keep the mode, target, preset and cycle, also while unavailable."""
         return RestoredExtraData(
             {
                 "hvac_mode": self._attr_hvac_mode,
                 "temperature": self._target_temp,
                 "preset_mode": self._attr_preset_mode,
+                "demand": self._demand,
             }
         )
 
     async def _async_restore(self) -> None:
         """
-        Restore the mode, the target and the preset.
+        Restore the mode, the target, the preset and the cycle.
 
         An unavailable state has no attributes (a thermostat without
-        temperature at shutdown), so they are kept as extra data.
+        temperature at shutdown), so they are kept as extra data. Data kept
+        without the cycle starts none.
         """
         extra = await self.async_get_last_extra_data()
         kept = extra.as_dict() if extra else {}
@@ -341,6 +345,7 @@ class VirtualThermostat(ClimateEntity, RestoreEntity):
                 self._target_temp = float(kept["temperature"])
         if kept.get("preset_mode"):
             self._attr_preset_mode = kept["preset_mode"]
+        self._demand = kept.get("demand") is True
         self._saved_target_temp = self._memory.get(self.subentry_id).get(
             "saved_temperature"
         )
@@ -626,7 +631,9 @@ class AirConditionerThermostat(VirtualThermostat):
 
     @callback
     def _async_auto_mode_changed(self) -> None:
+        """Heat or cool by the new auto mode: a new cycle."""
         self._read_auto_mode()
+        self._demand = False
         self._update_hvac_action()
         self.async_write_ha_state()
         self._request_balance()
