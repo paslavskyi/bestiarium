@@ -173,11 +173,10 @@ class VirtualThermostat(ClimateEntity, RestoreEntity):
         return current_hvac_action != self._attr_hvac_action
 
     def _write_state_and_should_rebalance(self) -> bool:
-        """Update hvac_action and state; True if rebalance needed (idle/off)."""
-        if not self._update_hvac_action():
-            return False
+        """Update hvac_action and write the state; True if it became idle or off."""
+        changed = self._update_hvac_action()
         self.async_write_ha_state()
-        return self.hvac_action in (HVACAction.OFF, HVACAction.IDLE)
+        return changed and self.hvac_action in (HVACAction.OFF, HVACAction.IDLE)
 
     @property
     def native_current_temperature(self) -> float | None:

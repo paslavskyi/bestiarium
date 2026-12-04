@@ -471,3 +471,18 @@ async def test_the_cycle_survives_a_reload(
     await hass.config_entries.async_reload(climate_entry_with_thermostat.entry_id)
     await hass.async_block_till_done()
     assert _action(hass, entity_id) == "heating"
+
+
+async def test_every_reading_and_target_reaches_the_state_inside_a_cycle(
+    hass: HomeAssistant, climate_entry_with_thermostat
+) -> None:
+    """Heating goes on: each new reading and target is shown at once."""
+    entity_id = await _heating_in_the_band(hass, climate_entry_with_thermostat)
+    for room in ("19.9", "19.7"):
+        assert await _actions(hass, entity_id, room) == ["heating"]
+        assert hass.states.get(entity_id).attributes["current_temperature"] == float(
+            room
+        )
+    await _service(hass, "set_temperature", entity_id, temperature=20.5)
+    attributes = hass.states.get(entity_id).attributes
+    assert (attributes["hvac_action"], attributes["temperature"]) == ("heating", 20.5)
