@@ -163,7 +163,6 @@ class VirtualThermostat(ClimateEntity, RestoreEntity):
         """Recalculate and store hvac_action from temperature demand."""
         current_hvac_action = self._attr_hvac_action
         if self._attr_hvac_mode == HVACMode.OFF:
-            self._demand = False
             self._attr_hvac_action = HVACAction.OFF
         elif (demand := self._temperature_demand()) is None:
             self._attr_hvac_action = HVACAction.IDLE
