@@ -228,10 +228,10 @@ Class: `VirtualThermostat(ClimateEntity, RestoreEntity)` — the base of `Univer
 
 - Tracks the temperature sensor; `hvac_action` is HEATING / COOLING while the temperature asks for work, IDLE otherwise, OFF when the mode is off.
 - **Two thresholds** (DEV-021, FR-039): a cycle of heating starts below the target minus `cold_tolerance` and goes on until the temperature reaches the target (`current ≥ target` ends it); cooling starts above the target plus `hot_tolerance` and goes on down to the target. A sensor jittering at the start threshold neither starts nor ends a cycle. The demand of both thermostats is this one (`VirtualThermostat._temperature_demand`), the universal thermostat's manual mode included; the air conditioner thermostat's manual modes do not use it.
-- **What starts a new cycle**: a real change of the mode (off, auto ↔ manual; the same mode set again changes nothing), the zone turning the thermostat off, a change of the air conditioner thermostat's "Auto mode". A new target or preset only moves the thresholds: a running cycle goes on to the new target (a target at or below the room ends it at once), and with no cycle a new one starts only beyond the new target and the tolerance. Without a temperature (none yet, or a reading missing) nothing is decided: the cycle is kept.
+- **What starts a new cycle**: a real change of the mode — leaving off (also after the zone turned it off) or auto ↔ manual; the same mode set again changes nothing — and a change of the air conditioner thermostat's "Auto mode". A new target or preset only moves the thresholds: a running cycle goes on to the new target (a target at or below the room ends it at once), and with no cycle a new one starts only beyond the new target and the tolerance. Without a temperature (none yet, or a reading missing) nothing is decided: the cycle is kept.
 - A missing reading keeps the last temperature: the thermostat's control (below) decides when the temperature is gone too long. Then the climate entity is **unavailable** (`available = False`) and the thermostat leaves the rotation.
 - Presets set the target; `none` leaves a preset and goes back to the target set before it (`saved_temperature`, kept in the Store — before DEV-008 it was read on restore but never written).
-- It asks the balancer for an immediate cycle on a change of mode, target or demand.
+- It asks the balancer for an immediate cycle on a change of mode, target or demand; every new reading, target or preset is written to its state at once, also while the action stays the same.
 - Its state holds only climate data: the balancer's internals (`expected_switch_state`, tries, deferral) are not attributes (DEV-008 stage B; they lived in the history).
 
 ### State Restoration
@@ -432,7 +432,7 @@ Coverage:
 - Thermostat creation from subentry
 - Temperature tracking updates current_temp and hvac_action
 - IDLE hvac_action when temp meets target
-- The two thresholds: heating starts below the target minus the cold tolerance and goes on until the target, none starts in the band; cooling likewise; a lower target ends it, a new target or preset keeps the cycle, off or a new mode starts a new one; a missing reading keeps it; it survives a restart and a reload, old restore data has none
+- The two thresholds: heating starts below the target minus the cold tolerance and goes on until the target, none starts in the band; cooling likewise; a lower target ends it, a new target or preset keeps the cycle, off or a new mode starts a new one; a missing reading keeps it; it survives a restart and a reload, old restore data has none; inside a cycle each reading and target reaches the state
 - No balancer internals in the attributes; the target before a preset survives a reload
 - Set hvac_mode updates state
 
