@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 import pytest
 from freezegun.api import FrozenDateTimeFactory
+from homeassistant.components.repairs import repairs_flow_manager
 from homeassistant.config_entries import (
     ConfigEntry,
     ConfigEntryDisabler,
@@ -282,9 +283,15 @@ async def test_a_thermostat_on_a_device_relay_is_a_repair(
     issue = ir.async_get(hass).async_get_issue(DOMAIN, "switch_is_device_Heater")
     assert issue is not None
     assert issue.is_fixable
-    flow = ThermostatSwitchRepairFlow(issue.data)
-    flow.hass = hass
-    result = await flow.async_step_init({"target_switch": "switch.own"})
+    assert await async_setup_component(hass, "repairs", {})
+    flows = repairs_flow_manager(hass)
+    result = await flows.async_init(
+        DOMAIN, context={"issue_id": "switch_is_device_Heater"}
+    )
+    assert result["step_id"] == "target_switch"
+    result = await flows.async_configure(
+        result["flow_id"], {"target_switch": "switch.own"}
+    )
     await hass.async_block_till_done()
 
     assert result["type"] == "create_entry"
@@ -522,7 +529,7 @@ async def test_a_fix_of_a_gone_thermostat_removes_its_issue(
         data={"entry_id": entry.entry_id, "subentry_id": "gone"},
     )
     assert await async_setup_component(hass, "repairs", {})
-    flows = hass.data["repairs"]["flow_manager"]
+    flows = repairs_flow_manager(hass)
 
     result = await flows.async_init(
         DOMAIN, context={"issue_id": "switch_is_device_gone"}
@@ -563,7 +570,7 @@ async def test_an_issue_of_a_removed_kind_goes(
         data={"switch": SWITCH},
     )
     assert await async_setup_component(hass, "repairs", {})
-    flows = hass.data["repairs"]["flow_manager"]
+    flows = repairs_flow_manager(hass)
 
     result = await flows.async_init(
         DOMAIN, context={"issue_id": "switch_shared_switch.floor"}
