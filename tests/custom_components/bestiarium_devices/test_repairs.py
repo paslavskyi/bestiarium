@@ -158,7 +158,7 @@ async def test_renamed_switch_is_followed(
 async def _fix(hass: HomeAssistant, entry: MockConfigEntry) -> dict:
     assert await async_setup_component(hass, "repairs", {})
     return await repairs_flow_manager(hass).async_init(
-        DOMAIN, data={"issue_id": f"missing_entity_{entry.entry_id}"}
+        DOMAIN, context={"issue_id": f"missing_entity_{entry.entry_id}"}
     )
 
 

@@ -225,7 +225,9 @@ async def test_gone_power_sensor_is_a_repair(grid: Grid) -> None:
 
     assert await async_setup_component(grid.hass, "repairs", {})
     manager = repairs_flow_manager(grid.hass)
-    result = await manager.async_init(DOMAIN, data={"issue_id": "missing_power_sensor"})
+    result = await manager.async_init(
+        DOMAIN, context={"issue_id": "missing_power_sensor"}
+    )
     grid.hass.states.async_set("sensor.new_meter", "1000")
     await manager.async_configure(
         result["flow_id"], {"ac_power_sensor": "sensor.new_meter"}
