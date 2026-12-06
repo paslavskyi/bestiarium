@@ -6,14 +6,17 @@ from typing import TYPE_CHECKING
 
 import pytest
 from homeassistant.components.infrared import async_send_command
+from homeassistant.config_entries import ConfigSubentryData
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from infrared_protocols.commands.gree_ac import GreeAcCommand, GreeAcMode
 
+from custom_components.bestiarium_ir.const import CONF_ZHA_DEVICE, SUBENTRY_TYPE_BLASTER
 from custom_components.bestiarium_ir.kelon168 import Kelon168Command, Kelon168Mode
 
-from .conftest import IEEE, RawCommand
+from .conftest import IEEE, RawCommand, ir_entry, set_up, subentry_entity
 from .tuya_codes import decode_code, load_vectors
 
 if TYPE_CHECKING:
@@ -103,3 +106,35 @@ async def test_blaster_without_its_zha_device_is_unavailable(
     dr.async_get(hass).async_remove_device(zha_device.id)
     await hass.async_block_till_done()
     assert hass.states.get(emitter).state == STATE_UNAVAILABLE
+
+
+def _device_of(hass: HomeAssistant, emitter: str) -> dr.DeviceEntry:
+    device_id = er.async_get(hass).async_get(emitter).device_id
+    return dr.async_get(hass).async_get(device_id)
+
+
+async def test_blaster_is_connected_through_its_zha_device(
+    hass: HomeAssistant,
+    blaster: tuple[MockConfigEntry, str],
+    zha_device: dr.DeviceEntry,
+) -> None:
+    """The blaster's device is shown as connected via the TS1201 of ZHA."""
+    _, emitter = blaster
+    assert _device_of(hass, emitter).via_device_id == zha_device.id
+
+
+async def test_a_blaster_without_its_zha_device_has_no_link(
+    hass: HomeAssistant,
+) -> None:
+    """The TS1201 not in HA when the blaster starts: no via device."""
+    entry = ir_entry(
+        ConfigSubentryData(
+            data={CONF_ZHA_DEVICE: "gone"},
+            subentry_type=SUBENTRY_TYPE_BLASTER,
+            title="IR black",
+            unique_id="gone",
+        )
+    )
+    await set_up(hass, entry)
+    emitter = subentry_entity(hass, entry, "infrared")
+    assert _device_of(hass, emitter).via_device_id is None
