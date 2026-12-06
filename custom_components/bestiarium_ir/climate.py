@@ -111,7 +111,6 @@ class HisenseClimate(InfraredEmitterConsumerEntity, ClimateEntity, RestoreEntity
     _attr_translation_key = "hisense"
     _attr_assumed_state = True
     _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS  # for HA 2026.10
     _attr_target_temperature_step = 1.0
     _attr_min_temp = float(MIN_TEMP)
     _attr_max_temp = float(MAX_TEMP)
@@ -167,8 +166,6 @@ class HisenseClimate(InfraredEmitterConsumerEntity, ClimateEntity, RestoreEntity
     def native_target_temperature(self) -> float:
         """Return the assumed target."""
         return self._target_temperature
-
-    target_temperature = native_target_temperature  # for HA 2026.10
 
     @property
     @override
