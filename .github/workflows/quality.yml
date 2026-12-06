@@ -42,8 +42,8 @@ jobs:
         include:
           - ha: "HA 2026.11"
             requirements: "requirements.txt"
-          - ha: "HA 2026.10"
-            requirements: "requirements-ha-2026.10.txt"
+          - ha: "HA 2026.12"
+            requirements: "requirements-ha-2026.12.txt"
     steps:
       - name: Checkout the repository
         uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
