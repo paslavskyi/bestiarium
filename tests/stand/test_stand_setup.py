@@ -2,12 +2,13 @@
 
 # ruff: noqa: S101
 
+import asyncio
 import re
 import shutil
 from pathlib import Path
 
 import pytest
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -281,6 +282,27 @@ async def test_scenario_scripts_are_loaded(
 
     for name in ("reset", "night_case", "red_zone_dead_socket", "slow_cloud"):
         assert hass.states.get(f"script.{SCRIPT_PREFIX}{name}")
+
+
+async def test_scenario_scripts_wait_for_their_reload(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    hass_access_token: str,
+    tmp_path: Path,
+) -> None:
+    """HA reloads the written scripts in the background: a slow reload is awaited."""
+    url = await _dev_ha(hass, hass_client, tmp_path)
+    reload = hass.services.async_services_for_domain("script")["reload"]
+
+    async def slow_reload(call: ServiceCall) -> None:
+        await asyncio.sleep(0.5)
+        await reload.job.target(call)
+
+    hass.services.async_register("script", "reload", slow_reload, reload.schema)
+
+    await setup_stand(url, hass_access_token)
+
+    assert hass.states.get(f"script.{SCRIPT_PREFIX}reset")
 
 
 async def test_test_entities_are_named_from_their_unique_id(

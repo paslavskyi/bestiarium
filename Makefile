@@ -17,13 +17,16 @@ help:
 setup:
 	python3 -m pip install --requirement requirements.txt
 
-# Start Home Assistant development server
+# Start Home Assistant development server. HA installs the packages of its
+# frontend and default integrations into the user site-packages, which Python
+# reads only if it exists at start: it is created first.
 develop:
 	@if [ ! -d "config" ]; then \
 		mkdir -p config; \
 		hass --config config --script ensure_config; \
 	fi
 	touch config/automations.yaml config/scripts.yaml
+	mkdir -p "$$(python3 -m site --user-site)"
 	PYTHONPATH="$${PYTHONPATH}:$(CURDIR)/custom_components" hass --config config --debug
 
 # Start Home Assistant in remote debug mode (debugpy)
@@ -34,6 +37,7 @@ debug:
 		hass --config config --script ensure_config; \
 	fi
 	touch config/automations.yaml config/scripts.yaml
+	mkdir -p "$$(python3 -m site --user-site)"
 	PYTHONPATH="$${PYTHONPATH}:$(CURDIR)/custom_components" python -Xfrozen_modules=off -m debugpy --listen 5678 --wait-for-client -m homeassistant --config config --debug
 
 # Format and fix code with ruff

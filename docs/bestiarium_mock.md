@@ -235,7 +235,8 @@ must be restarted once after the variable is set. The script never prints it.
 Running it again gives the same stand. The scenario scripts load only because
 `config/configuration.yaml` has `script: !include scripts.yaml` (`make
 develop` creates an empty `scripts.yaml` and `automations.yaml` if missing);
-the script fails if HA did not load them.
+the script reloads them (HA's own reload after a write runs in the background)
+and fails if HA did not load them.
 
 1. Adds Bestiarium Mock and Bestiarium Mode (modes "Grid on" and "Night",
    limit 5000 W on the mock grid, yellow 75 %, red 90 %) if they are missing.
