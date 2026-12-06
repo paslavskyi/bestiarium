@@ -98,6 +98,13 @@ class SocketRepairFlow(_GoneRepairFlow):
         self._subentry_id = data["subentry_id"]
 
     async def async_step_init(
+        self,
+        _user_input: dict[str, Any] | None = None,  # the issue's id from HA
+    ) -> FlowResult:
+        """Open the form: nothing is saved before it is sent."""
+        return await self.async_step_socket()
+
+    async def async_step_socket(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
         """Show the socket field; save what is chosen, a cleared field too."""
@@ -113,7 +120,7 @@ class SocketRepairFlow(_GoneRepairFlow):
             ir.async_delete_issue(self.hass, DOMAIN, self.issue_id)
             return self.async_create_entry(data={})
         return self.async_show_form(
-            step_id="init",
+            step_id="socket",
             data_schema=vol.Schema(socket_schema(subentry.data)),
             description_placeholders={
                 "thermostat": subentry.title,
@@ -131,6 +138,13 @@ class ThermostatSwitchRepairFlow(_GoneRepairFlow):
         self._subentry_id = data["subentry_id"]
 
     async def async_step_init(
+        self,
+        _user_input: dict[str, Any] | None = None,  # the issue's id from HA
+    ) -> FlowResult:
+        """Open the form: nothing is saved before it is sent."""
+        return await self.async_step_target_switch()
+
+    async def async_step_target_switch(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
         """Ask another switch; save it once valid."""
@@ -152,7 +166,7 @@ class ThermostatSwitchRepairFlow(_GoneRepairFlow):
                 )
                 return self.async_create_entry(data={})
         return self.async_show_form(
-            step_id="init",
+            step_id="target_switch",
             data_schema=vol.Schema(
                 {
                     vol.Required(CONF_TARGET_SWITCH): selector.EntitySelector(

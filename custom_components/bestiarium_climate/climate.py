@@ -90,7 +90,6 @@ class VirtualThermostat(ClimateEntity, RestoreEntity):
 
     _attr_has_entity_name = True
     _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS  # for HA 2026.10
     _attr_supported_features = (
         ClimateEntityFeature.TARGET_TEMPERATURE | ClimateEntityFeature.PRESET_MODE
     )
@@ -187,9 +186,6 @@ class VirtualThermostat(ClimateEntity, RestoreEntity):
     def native_target_temperature(self) -> float | None:
         """Return target temperature."""
         return self._target_temp
-
-    current_temperature = native_current_temperature  # for HA 2026.10
-    target_temperature = native_target_temperature  # for HA 2026.10
 
     def _temperature_demand(self) -> bool | None:
         """

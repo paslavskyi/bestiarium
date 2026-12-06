@@ -8,8 +8,10 @@ RUN apt-get update && export DEBIAN_FRONTEND=noninteractive \
     libpcap-dev \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
 
-RUN echo "Revision 202611061200"
+RUN echo "Revision 202612061200"
 
-COPY requirements.txt .
+# The HA version: requirements.txt or requirements-ha-<version>.txt
+ARG REQUIREMENTS=requirements.txt
+COPY ${REQUIREMENTS} requirements.txt
 RUN pip3 install --upgrade pip \
     && pip3 install -r requirements.txt

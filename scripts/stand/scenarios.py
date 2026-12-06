@@ -1113,6 +1113,8 @@ async def write_scripts(ha: HomeAssistant, reg: Registry) -> list[str]:
     for name, config in scripts.items():
         await ha.rest("POST", f"config/script/config/{SCRIPT_PREFIX}{name}", config)
     entity_ids = [f"script.{SCRIPT_PREFIX}{name}" for name in scripts]
+    # HA reloads the scripts after each write in the background; this waits
+    await ha.rest("POST", "services/script/reload")
     loaded = {state["entity_id"] for state in await ha.rest("GET", "states")}
     if not loaded.issuperset(entity_ids):
         msg = (

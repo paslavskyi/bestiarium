@@ -68,7 +68,7 @@ Each integration is added through the Home Assistant UI via **Settings → Devic
 
 The project uses a devcontainer for development. Open in VS Code or Cursor with the Dev Containers extension.
 
-Requires Python 3.14 and Home Assistant 2026.10.4 or newer. The tests run on Home Assistant 2026.11.0 (`requirements.txt`) and 2026.10.4 (`requirements-ha-2026.10.txt`).
+Requires Python 3.14 and Home Assistant 2026.11 or newer. The tests run on Home Assistant 2026.11.3 (`requirements.txt`) and 2026.12.0 (`requirements-ha-2026.12.txt`).
 
 ```bash
 # Install dependencies
@@ -77,6 +77,37 @@ pip install -r requirements.txt
 # Run tests
 pytest tests/
 ```
+
+### Development HA and the test stand on a given HA version
+
+`Dockerfile.dev` builds an image for one HA version; the default is `requirements.txt`:
+
+```powershell
+docker build -f Dockerfile.dev -t bestiarium-dev:2026.11 .
+docker build -f Dockerfile.dev --build-arg REQUIREMENTS=requirements-ha-2026.12.txt -t bestiarium-dev:2026.12 .
+```
+
+The development HA (`make develop`) runs in the container as the devcontainer's user, with `HOME=/tmp`. On the first start of a container HA installs the packages of its frontend and default integrations (about a minute, needs the internet). `config/custom_components` is the repository's `custom_components`. Then `make stand` sets up the stand (see [`docs/bestiarium_mock.md`](docs/bestiarium_mock.md)):
+
+```powershell
+docker run -d --name stand-2026.11 --user 1000:1000 -e HOME=/tmp -p 8123:8123 `
+  -v D:/hass/bestiarium:/w -v D:/hass/bestiarium/custom_components:/w/config/custom_components `
+  -w /w bestiarium-dev:2026.11 make develop
+docker exec -e HA_TEST_ENV_TOKEN=$env:HA_TEST_ENV_TOKEN stand-2026.11 make stand
+```
+
+A newer HA migrates the storage of its configuration, so another version runs on a copy of `config/` (`.local/` is not in git). The copy keeps the user, the token and the stand:
+
+```powershell
+Copy-Item -Recurse config .local/stand-2026.12   # once
+docker run -d --name stand-2026.12 --user 1000:1000 -e HOME=/tmp -p 8123:8123 `
+  -v D:/hass/bestiarium:/w -v D:/hass/bestiarium/.local/stand-2026.12:/w/config `
+  -v D:/hass/bestiarium/custom_components:/w/config/custom_components `
+  -w /w bestiarium-dev:2026.12 make develop
+docker exec -e HA_TEST_ENV_TOKEN=$env:HA_TEST_ENV_TOKEN stand-2026.12 make stand
+```
+
+One stand at a time on port 8123 (`docker rm -f stand-2026.11` first, or `-p 8124:8123`). The tests run in the same images (`python -m pytest tests/`, `make lint-check`); the images have no node, so the card tests (`make test-card`) run on the host.
 
 ### Concepts
 

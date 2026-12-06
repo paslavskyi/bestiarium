@@ -253,7 +253,7 @@
       "title": "Thermostat {thermostat} controls the relay of {device}",
       "fix_flow": {
         "step": {
-          "init": {
+          "target_switch": {
             "title": "A switch for {thermostat}",
             "description": "The switch of {thermostat} is the relay of the Bestiarium device {device}. One relay lives in one integration: until it has another switch, the balancer leaves this thermostat alone. Choose its switch.",
             "data": {
@@ -274,7 +274,7 @@
       "title": "Thermostat {thermostat}: its power socket is gone",
       "fix_flow": {
         "step": {
-          "init": {
+          "socket": {
             "title": "Power socket of {thermostat}",
             "description": "The power socket {socket} of {thermostat} is no longer in Home Assistant, so a device that does not turn off cannot be cut. Choose another socket, or clear the field.",
             "data": {

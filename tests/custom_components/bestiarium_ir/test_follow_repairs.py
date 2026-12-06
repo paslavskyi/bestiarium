@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from homeassistant.components.repairs import repairs_flow_manager
 from homeassistant.config_entries import SOURCE_RECONFIGURE, ConfigSubentryData
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
@@ -64,7 +65,7 @@ async def test_gone_emitter_is_a_repairs_issue_fixed_by_its_form(
     }
 
     assert await async_setup_component(hass, "repairs", {})
-    flows = hass.data["repairs"]["flow_manager"]
+    flows = repairs_flow_manager(hass)
     result = await flows.async_init(DOMAIN, context={"issue_id": issue.issue_id})
     assert result["step_id"] == "init"
     result = await flows.async_configure(
@@ -95,7 +96,7 @@ async def test_gone_zha_device_is_a_repairs_issue(
     assert issue.translation_placeholders == {"name": "Old blaster"}
 
     assert await async_setup_component(hass, "repairs", {})
-    flows = hass.data["repairs"]["flow_manager"]
+    flows = repairs_flow_manager(hass)
     result = await flows.async_init(DOMAIN, context={"issue_id": issue.issue_id})
     result = await flows.async_configure(
         result["flow_id"], {CONF_ZHA_DEVICE: zha_device.id}
@@ -129,7 +130,7 @@ async def test_repair_refuses_a_ts1201_of_another_blaster(
     await set_up(hass, entry)
     gone = next(s for s in entry.subentries.values() if s.title == "Old blaster")
     assert await async_setup_component(hass, "repairs", {})
-    flows = hass.data["repairs"]["flow_manager"]
+    flows = repairs_flow_manager(hass)
     result = await flows.async_init(
         DOMAIN, context={"issue_id": f"blaster_device_gone_{gone.subentry_id}"}
     )

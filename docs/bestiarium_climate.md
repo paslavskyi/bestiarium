@@ -413,7 +413,7 @@ Coverage:
 - Universal and air conditioner thermostat subentry flows: basic, power and presets steps
 - Validation errors: `invalid_capacity`, `name_required`, `required`, `switch_taken`, `switch_is_device`, `ac_taken`
 - Repairs of a thermostat or entry that is gone are deleted at start and when the entry is removed; a fix that finds its thermostat gone deletes its issue (review 20, C6)
-- Repairs, all fixable: `switch_is_device` (another switch for the thermostat), `socket_gone` (another socket, or none); the fix of an issue of any other kind (left by an older version) only deletes it
+- Repairs, all fixable: `switch_is_device` (another switch for the thermostat), `socket_gone` (another socket, or none); the fix of an issue of any other kind (left by an older version) only deletes it. The fix of `switch_is_device` and `socket_gone` opens on its form and changes nothing until it is sent (DEV-022)
 - `strings.json` removed: the translations are the only source of the texts
 - Abort reasons: `reconfigure_successful` — passed explicitly to `async_update_and_abort` in the entry and both subentry reconfigure flows. The explicit `reason="reconfigure_successful"` makes HA show this integration's translated message; without it HA uses the core text, which has no Ukrainian translation yet.
 - Entity names: `Capacity` (number entity)
@@ -492,7 +492,7 @@ Coverage:
 - It ends when the device stops (next time from the first "off") or the thermostat wants heat; the power back after the cut is a new chain, cut again, the socket never turned on; a cut socket is "No power"
 - A device turned on around "Not responding" is turned off stepwise; the deferral is not lengthened
 - A restart starts from the first "off"; the old "off" series of the store is not read; no steps while the switch is unavailable
-- A socket gone is a Repairs issue, its fix saves another
+- A socket gone is a Repairs issue, its fix saves another; its form opened and not sent changes nothing
 
 ---
 

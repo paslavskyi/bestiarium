@@ -165,7 +165,7 @@ hass-nabucasa==2.8.1
     # via homeassistant
 home-assistant-bluetooth==2.0.0
     # via homeassistant
-homeassistant==2026.11.0
+homeassistant==2026.11.3
     # via
     #   -r requirements.in
     #   pytest-homeassistant
@@ -288,7 +288,7 @@ pytest-cov==7.1.0
     # via -r requirements.in
 pytest-freezer==0.4.9
     # via pytest-homeassistant
-pytest-homeassistant==2026.11.0
+pytest-homeassistant==2026.11.3
     # via -r requirements.in
 pytest-socket==0.8.1
     # via pytest-homeassistant

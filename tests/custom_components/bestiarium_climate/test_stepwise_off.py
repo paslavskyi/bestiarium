@@ -15,11 +15,13 @@ from unittest.mock import patch
 
 import pytest
 from freezegun.api import FrozenDateTimeFactory
+from homeassistant.components.repairs import repairs_flow_manager
 from homeassistant.config_entries import ConfigEntry, ConfigSubentryData
 from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE
 from homeassistant.core import Event, HomeAssistant, ServiceRegistry
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.setup import async_setup_component
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from custom_components.bestiarium_climate.const import (
@@ -33,7 +35,6 @@ from custom_components.bestiarium_climate.const import (
     PowerCutData,
     SwitchOutOfControlData,
 )
-from custom_components.bestiarium_climate.repairs import SocketRepairFlow
 
 pytestmark = pytest.mark.usefixtures("enable_custom_integrations")
 
@@ -409,8 +410,8 @@ async def test_no_steps_while_the_switch_is_unavailable(home: Home) -> None:
     assert len(home.offs) == 2
 
 
-async def test_a_socket_gone_is_a_repair(hass: HomeAssistant, home: Home) -> None:
-    """A socket gone from HA: a Repairs issue; its fix saves another socket."""
+async def _socket_gone(hass: HomeAssistant, home: Home) -> None:
+    """Set the heater's socket to one not in HA; a minute later, its issue."""
     await home.setup(socket=None)
     entry = home.entry
     hass.config_entries.async_update_subentry(
@@ -420,18 +421,46 @@ async def test_a_socket_gone_is_a_repair(hass: HomeAssistant, home: Home) -> Non
     )
     await hass.async_block_till_done()
     await home.tick(MINUTE)
+
+
+async def _open_the_socket_repair(hass: HomeAssistant) -> dict[str, Any]:
+    """Open the repair as HA's UI does: the issue_id in the context."""
+    assert await async_setup_component(hass, "repairs", {})
+    return await repairs_flow_manager(hass).async_init(
+        DOMAIN, context={"issue_id": "socket_gone_Heater"}
+    )
+
+
+async def test_a_socket_gone_is_a_repair(hass: HomeAssistant, home: Home) -> None:
+    """A socket gone from HA: a Repairs issue; its fix saves another socket."""
+    await _socket_gone(hass, home)
     issue = ir.async_get(hass).async_get_issue(DOMAIN, "socket_gone_Heater")
     assert issue is not None
     assert issue.is_fixable
 
-    flow = SocketRepairFlow(issue.data)
-    flow.hass = hass
-    flow.issue_id = "socket_gone_Heater"
-    await flow.async_step_init({"power_socket": SOCKET})
+    result = await _open_the_socket_repair(hass)
+    assert result["step_id"] == "socket"
+    await repairs_flow_manager(hass).async_configure(
+        result["flow_id"], {"power_socket": SOCKET}
+    )
     await hass.async_block_till_done()
 
-    assert entry.subentries["Heater"].data["power_socket"] == SOCKET
+    assert home.entry.subentries["Heater"].data["power_socket"] == SOCKET
     assert ir.async_get(hass).async_get_issue(DOMAIN, "socket_gone_Heater") is None
+
+
+async def test_opening_the_socket_repair_keeps_the_socket(
+    hass: HomeAssistant, home: Home
+) -> None:
+    """DEV-022: the repair opened and not sent changes nothing."""
+    await _socket_gone(hass, home)
+
+    result = await _open_the_socket_repair(hass)
+    await hass.async_block_till_done()
+
+    assert result["type"] == "form"
+    assert home.entry.subentries["Heater"].data["power_socket"] == "switch.gone"
+    assert ir.async_get(hass).async_get_issue(DOMAIN, "socket_gone_Heater")
 
 
 async def test_an_idle_dip_does_not_start_it_again(home: Home) -> None:
