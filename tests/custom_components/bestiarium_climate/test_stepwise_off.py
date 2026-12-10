@@ -343,7 +343,8 @@ async def test_turned_on_around_the_pause(home: Home) -> None:
     """
     await home.setup(power="0", attempts=2)
     await home.heat()  # the AC does not start: its "on" is lost
-    await home.tick(3 * MINUTE)
+    # Two attempts, each of the start time of heating (120 s, FR-040)
+    await home.tick(5 * MINUTE)
     assert home.control_state == "unresponsive"
     deferred_until = home.control.deferred_until
     offs = len(home.offs)

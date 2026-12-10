@@ -133,6 +133,9 @@
       "dropout_max_s": {
         "name": "Тривалість зникнення до"
       },
+      "warmup": {
+        "name": "Прогрів"
+      },
       "sensor_offset": {
         "name": "Зсув датчика"
       },

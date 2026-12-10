@@ -38,6 +38,8 @@ from .layout import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from .ha import HomeAssistant, Registry
 
 
@@ -710,7 +712,7 @@ def scenario_scripts(reg: Registry) -> dict[str, dict[str, Any]]:
             ],
         },
         **_hisense_scenarios(reg, reset),
-        **_ac_scenarios(reg, reset),
+        **_ac_scenarios(reg, reset, grid_at),
         **_power_scenarios(reg, reset),
         "unstable_tuya": {
             "alias": "Стенд: нестабільна Tuya",
@@ -860,6 +862,11 @@ def _ac_reset(reg: Registry) -> list[dict[str, Any]]:
         },
         {
             "action": "number.set_value",
+            "target": {"entity_id": _ac_knob(reg, "number", "warmup")},
+            "data": {"value": 0},
+        },
+        {
+            "action": "number.set_value",
             "target": {
                 "entity_id": reg.mock(
                     "number", f"mock_{AC_THERMOSTAT[1]}_mock_temperature"
@@ -870,7 +877,11 @@ def _ac_reset(reg: Registry) -> list[dict[str, Any]]:
     ]
 
 
-def _ac_scenarios(reg: Registry, reset: dict[str, Any]) -> dict[str, dict[str, Any]]:
+def _ac_scenarios(
+    reg: Registry,
+    reset: dict[str, Any],
+    grid_at: Callable[[int, int], list[dict[str, Any]]],
+) -> dict[str, dict[str, Any]]:
     """
     Return the scenarios of the air conditioner thermostat (DEV-013).
 
@@ -878,6 +889,7 @@ def _ac_scenarios(reg: Registry, reset: dict[str, Any]) -> dict[str, dict[str, A
     follows; idling at the setpoint holds the place. 4: auto cools. 7: the
     stepwise "off" with its socket; on past an "off" thermostat. 8: the
     remote and the card past the thermostat; manual leaves them alone.
+    A slow start, the zone turning yellow after it (DEV-023).
     """
     name, thermometer, hisense, _ = AC_THERMOSTAT
     thermostat = reg.thermostat(name)
@@ -918,6 +930,11 @@ def _ac_scenarios(reg: Registry, reset: dict[str, Any]) -> dict[str, dict[str, A
 
     # Started and confirmed by power: the start's step, the power's delay
     started = wait(60)
+    green = reg.entity_id("binary_sensor", MODE, "power_load_green")
+    power = reg.mock("sensor", f"mock_{AC_THERMOSTAT[3]}_power")
+    # The load of the home before a start: the unit running keeps it below
+    # yellow by more than the zones' margin, and its start fits under red
+    calm = YELLOW_W - AC_RUNNING_W - 600
     return {
         "ac_auto": {
             "alias": "Стенд: кондиціонер — авто гріє",
@@ -950,6 +967,48 @@ def _ac_scenarios(reg: Registry, reset: dict[str, Any]) -> dict[str, dict[str, A
                 },
                 room(26),
                 *mode("auto", 23),
+            ],
+        },
+        "slow_ac_start": {
+            "alias": "Стенд: кондиціонер — повільний запуск у жовтій зоні",
+            "icon": "mdi:timer-sand",
+            # The unit draws 10 W for 50 s after its start (below the 20 W of
+            # the stand's thermostat). The load is calm, so that the start
+            # fits under red and the unit running keeps the zone green; once
+            # the zone is green the thermostat starts the unit; 2 s later the
+            # zone turns yellow and then changes (pause, yellow) within the
+            # warm-up; the start time of heating (120 s) keeps the unit
+            "sequence": [
+                reset,
+                room(18),
+                knob("number.set_value", "number", "warmup", value=50),
+                *grid_at(calm, 0),
+                {
+                    "wait_template": f"{{{{ is_state('{green}', 'on') }}}}",
+                    "timeout": {"minutes": 2},
+                    "continue_on_timeout": False,
+                },
+                *mode("auto"),
+                # The thermostat starts the unit at its next cycle
+                {
+                    "wait_template": (
+                        f"{{{{ states('{power}') | float(0) > {AC_STANDBY_W} }}}}"
+                    ),
+                    "timeout": {"minutes": 2},
+                    "continue_on_timeout": False,
+                },
+                wait(2),
+                *grid_at(YELLOW_W, 150),
+                wait(8),
+                *grid_at(YELLOW_W, -750),
+                wait(6),
+                *grid_at(YELLOW_W, 150),
+                wait(8),
+                *grid_at(YELLOW_W, -750),
+                wait(6),
+                *grid_at(YELLOW_W, 150),
+                wait(6),
+                *grid_at(calm, 0),
             ],
         },
         "ac_stepwise": {

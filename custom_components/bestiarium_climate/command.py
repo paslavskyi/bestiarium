@@ -2,11 +2,11 @@
 The commands to a thermostat's switch and their series (DEC-014, review 24).
 
 A command is an attempt of its direction's series when it is sent, and a
-failed attempt once its window (a cycle, from its end) is over without an
-answer. Only the switch's answer ends a series, never a change of what is
-wanted; a power cut ends the series "on" too (protection, not a fault), and
-a deferral ends all of them. One path closes a series: its commands are
-closed with it.
+failed attempt once its window (a cycle, from its end; an air conditioner's
+"on": the start time of its mode) is over without an answer. Only the
+switch's answer ends a series, never a change of what is wanted; a power
+cut ends the series "on" too (protection, not a fault), and a deferral
+ends all of them. One path closes a series: its commands are closed with it.
 
 A command not counted is no attempt: the deferral's "off", the "off"
 outside the attempts at the entry to red, the cut of the socket. It counts
@@ -56,6 +56,9 @@ class SwitchCommand:
     # Its series is closed: the switch answered, the power was cut or the
     # switch was deferred
     closed: bool = False
+    # How long after its end it waits for its answer: a cycle, but an air
+    # conditioner's "on" has its mode's start time (FR-040)
+    window: timedelta = ATTEMPT_INTERVAL
 
     @property
     def running(self) -> bool:
@@ -64,7 +67,7 @@ class SwitchCommand:
 
     def in_window(self, now: datetime) -> bool:
         """Return whether it runs, or its window after its end is not over."""
-        return self.ended_at is None or now < self.ended_at + ATTEMPT_INTERVAL
+        return self.ended_at is None or now < self.ended_at + self.window
 
     def waiting(self, now: datetime) -> bool:
         """Return whether it waits for its answer: open, and in its window."""
@@ -152,7 +155,7 @@ class SwitchCommands:
     def next_window_end(self, now: datetime) -> datetime | None:
         """Return when the next window of a command waiting for its answer ends."""
         ends = [
-            c.ended_at + ATTEMPT_INTERVAL
+            c.ended_at + c.window
             for c in self._switch
             if c.ended_at is not None and c.waiting(now)
         ]
@@ -165,6 +168,7 @@ class SwitchCommands:
         *,
         counted: bool = True,
         target: str | None = None,
+        window: timedelta = ATTEMPT_INTERVAL,
     ) -> SwitchCommand:
         """
         Count a command sent now; the one still running the other way is cancelled.
@@ -172,7 +176,7 @@ class SwitchCommands:
         A command counted is an attempt of its direction's series when it is
         sent. One to the socket cancels nothing.
         """
-        command = SwitchCommand(on, now, counted=counted, target=target)
+        command = SwitchCommand(on, now, counted=counted, target=target, window=window)
         if target is not None:
             self._commands.append(command)
             return command

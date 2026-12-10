@@ -133,6 +133,9 @@
       "dropout_max_s": {
         "name": "Dropout duration to"
       },
+      "warmup": {
+        "name": "Warm-up"
+      },
       "sensor_offset": {
         "name": "Sensor offset"
       },

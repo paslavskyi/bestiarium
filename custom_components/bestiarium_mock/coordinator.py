@@ -54,7 +54,7 @@ class MockDevicesCoordinator:
             socket.add_listener(self._update_grid) for socket in self.sockets.values()
         ]
         self.ir_acs: dict[str, MockIrAc] = {
-            spec.device_id: MockIrAc(spec, self.sockets[spec.socket])
+            spec.device_id: MockIrAc(hass, spec, self.sockets[spec.socket])
             for spec in MOCK_IR_ACS
         }
         self.home_power = MockHomePower()

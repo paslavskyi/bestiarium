@@ -5,7 +5,12 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from homeassistant.components.number import NumberEntity, NumberMode, RestoreNumber
-from homeassistant.const import EntityCategory, UnitOfPower, UnitOfTemperature
+from homeassistant.const import (
+    EntityCategory,
+    UnitOfPower,
+    UnitOfTemperature,
+    UnitOfTime,
+)
 from homeassistant.core import callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.restore_state import RestoreEntity
@@ -58,6 +63,9 @@ async def async_setup_entry(
     entities.extend(
         MockIrAcSensorOffsetNumber(ac, "sensor_offset")
         for ac in coordinator.ir_acs.values()
+    )
+    entities.extend(
+        MockIrAcWarmupNumber(ac, "warmup") for ac in coordinator.ir_acs.values()
     )
     entities.extend(
         MockHomePowerNumber(coordinator.home_power, spec) for spec in HOME_POWER_NUMBERS
@@ -217,6 +225,34 @@ class MockIrAcSensorOffsetNumber(MockIrAcEntity, RestoreNumber):
             last.native_value is not None
         ):
             self._ac.set_sensor_offset(last.native_value)
+
+
+class MockIrAcWarmupNumber(MockIrAcEntity, RestoreNumber):
+    """How long a unit just turned on draws only the little of waking up."""
+
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_mode = NumberMode.BOX
+    _attr_native_min_value = 0
+    _attr_native_max_value = 300
+    _attr_native_step = 1
+    _attr_native_unit_of_measurement = UnitOfTime.SECONDS
+
+    @property
+    def native_value(self) -> float:
+        """Return the warm-up."""
+        return self._ac.warmup_seconds
+
+    async def async_set_native_value(self, value: float) -> None:
+        """Set the warm-up."""
+        self._ac.set_warmup(value)
+
+    async def async_added_to_hass(self) -> None:
+        """Restore the warm-up."""
+        await super().async_added_to_hass()
+        if (last := await self.async_get_last_number_data()) is not None and (
+            last.native_value is not None
+        ):
+            self._ac.set_warmup(last.native_value)
 
 
 class MockHomePowerNumber(MockHomePowerEntity, RestoreNumber):

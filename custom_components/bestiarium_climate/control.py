@@ -17,6 +17,7 @@ from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
+from homeassistant.components.climate import HVACMode
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import State, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_send
@@ -41,7 +42,11 @@ from .const import (
     CONF_POWER_ENTITY,
     CONF_POWER_SOCKET,
     CONF_RECOVERY_TIMEOUT,
+    CONF_START_TIME_COOL,
+    CONF_START_TIME_HEAT,
     CONF_TEMPERATURE_SENSOR,
+    DEFAULT_START_TIME_COOL_SECONDS,
+    DEFAULT_START_TIME_HEAT_SECONDS,
     DOMAIN,
     LOGGER,
     SAVE_DELAY_SECONDS,
@@ -214,6 +219,20 @@ class ThermostatControl:
             hass, subentry, self.name, setting=lambda: self.setting
         )
         self.switch = self.source.entity_id
+        # How long an air conditioner has to show its power after an "on", by
+        # the mode it was sent in (a switch has no setting: never asked)
+        self._start_times = {
+            HVACMode.HEAT: timedelta(
+                seconds=subentry.data.get(
+                    CONF_START_TIME_HEAT, DEFAULT_START_TIME_HEAT_SECONDS
+                )
+            ),
+            HVACMode.COOL: timedelta(
+                seconds=subentry.data.get(
+                    CONF_START_TIME_COOL, DEFAULT_START_TIME_COOL_SECONDS
+                )
+            ),
+        }
         # An air conditioner thermostat's own socket
         self._socket: str | None = subentry.data.get(CONF_POWER_SOCKET)
         self._sensor: str = subentry.data[CONF_TEMPERATURE_SENSOR]
@@ -612,7 +631,11 @@ class ThermostatControl:
             self._stepwise.attempt(now)
         deferred = self.deferred_until is not None
         command = self._commands.send(
-            on, now, counted=counted and not deferred, target=target
+            on,
+            now,
+            counted=counted and not deferred,
+            target=target,
+            window=self._window(on=on, counted=counted),
         )
         if deferred and target is None:
             self._off_owed = False
@@ -622,6 +645,18 @@ class ThermostatControl:
         self._keep()
         self._refresh(now)
         return command
+
+    def _window(self, *, on: bool, counted: bool) -> timedelta:
+        """
+        Return how long after its end a command to the switch waits for its answer.
+
+        A cycle; an air conditioner's counted "on" in the mode it is sent in has
+        that mode's start time instead (FR-040). The manual modes' commands
+        are not counted: they keep the cycle (a toggling IR code goes once).
+        """
+        if on and counted and self.setting is not None:
+            return self._start_times.get(self.setting.hvac_mode, ATTEMPT_INTERVAL)
+        return ATTEMPT_INTERVAL
 
     def ended(self, command: SwitchCommand, now: datetime) -> None:
         """Note the end of a command, whatever ended it; its window starts."""
