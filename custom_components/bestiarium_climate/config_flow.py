@@ -42,6 +42,8 @@ from .const import (
     CONF_PRESETS,
     CONF_RECOVERY_TIMEOUT,
     CONF_SETPOINT_MARGIN,
+    CONF_START_TIME_COOL,
+    CONF_START_TIME_HEAT,
     CONF_TARGET_SWITCH,
     CONF_TEMPERATURE_SENSOR,
     CONF_THERMOSTAT_MODE,
@@ -51,6 +53,8 @@ from .const import (
     DEFAULT_POWER_HYSTERESIS_PERCENT,
     DEFAULT_POWER_TOLERANCE_SECONDS,
     DEFAULT_SETPOINT_MARGIN,
+    DEFAULT_START_TIME_COOL_SECONDS,
+    DEFAULT_START_TIME_HEAT_SECONDS,
     DEFAULT_TOLERANCE,
     DEFAULT_UNIVERSAL_MIN_POWER,
     DEVICE_CLASS_POWER,
@@ -59,6 +63,8 @@ from .const import (
     DOMAIN_CLIMATE,
     DOMAIN_SENSOR,
     DOMAIN_SWITCH,
+    MAX_START_TIME_SECONDS,
+    MIN_START_TIME_SECONDS,
     PRESET_KEYS,
     SUBENTRY_TYPE_AC,
     SUBENTRY_TYPE_UNIVERSAL,
@@ -144,6 +150,24 @@ def socket_schema(saved: Mapping[str, Any]) -> dict[vol.Marker, Any]:
             CONF_POWER_SOCKET,
             description={"suggested_value": saved.get(CONF_POWER_SOCKET)},
         ): selector.EntitySelector(selector.EntitySelectorConfig(domain=DOMAIN_SWITCH))
+    }
+
+
+def start_time_schema(saved: Mapping[str, Any]) -> dict[vol.Marker, Any]:
+    """Return the start times of an air conditioner: heating and cooling (FR-040)."""
+    return {
+        vol.Required(key, default=saved.get(key, default)): selector.NumberSelector(
+            selector.NumberSelectorConfig(
+                min=MIN_START_TIME_SECONDS,
+                max=MAX_START_TIME_SECONDS,
+                step=1,
+                mode=selector.NumberSelectorMode.BOX,
+            ),
+        )
+        for key, default in (
+            (CONF_START_TIME_HEAT, DEFAULT_START_TIME_HEAT_SECONDS),
+            (CONF_START_TIME_COOL, DEFAULT_START_TIME_COOL_SECONDS),
+        )
     }
 
 
@@ -745,7 +769,15 @@ class AirConditionerThermostatSubentryFlowHandler(
         if user_input is not None:
             # A socket cleared in the form goes
             self._options.pop(CONF_POWER_SOCKET, None)
-            return await super().async_step_power(user_input)
+            return await super().async_step_power(
+                {
+                    **user_input,
+                    **{
+                        key: int(user_input[key])
+                        for key in (CONF_START_TIME_HEAT, CONF_START_TIME_COOL)
+                    },
+                }
+            )
         return self.async_show_form(
             step_id="power",
             data_schema=vol.Schema(
@@ -760,6 +792,7 @@ class AirConditionerThermostatSubentryFlowHandler(
                     **power_schema(
                         self._options, min_power=DEFAULT_UNIVERSAL_MIN_POWER
                     ),
+                    **start_time_schema(self._options),
                     **socket_schema(self._options),
                 }
             ),

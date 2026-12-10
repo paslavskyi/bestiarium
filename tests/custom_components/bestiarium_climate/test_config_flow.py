@@ -16,7 +16,7 @@ from homeassistant.config_entries import (
     ConfigEntryState,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.data_entry_flow import FlowResultType, InvalidData
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -511,6 +511,111 @@ async def test_ac_thermostat_socket_is_optional_and_cleared(
     )
     assert result["reason"] == "reconfigure_successful"
     assert "power_socket" not in _ac_subentry(climate_entry).data
+
+
+async def test_ac_start_times_have_defaults_and_are_saved(
+    hass: HomeAssistant, climate_entry: MockConfigEntry
+) -> None:
+    """Two fields of the power step: heating 120 s, cooling 60 s (FR-040)."""
+    await _ac(hass, climate_entry, AC_INPUT, AC_POWER_INPUT, {})
+    data = _ac_subentry(climate_entry).data
+    assert data["start_time_heat_seconds"] == 120
+    assert data["start_time_cool_seconds"] == 60
+    assert isinstance(data["start_time_heat_seconds"], int)
+
+
+async def test_ac_start_times_change_without_removing_the_entry(
+    hass: HomeAssistant, climate_entry: MockConfigEntry
+) -> None:
+    """A reconfigure changes them; the rest of the data stays."""
+    await _ac(
+        hass,
+        climate_entry,
+        AC_INPUT,
+        {**AC_POWER_INPUT, "power_socket": "switch.ac_socket", "min_power": 70.0},
+        {},
+    )
+    before = dict(_ac_subentry(climate_entry).data)
+    sub = _ac_subentry(climate_entry)
+    await _run_subentry_flow(
+        hass,
+        climate_entry,
+        SUBENTRY_TYPE_AC,
+        {"source": SOURCE_RECONFIGURE, "subentry_id": sub.subentry_id},
+        [
+            AC_INPUT,
+            {
+                **AC_POWER_INPUT,
+                "power_socket": "switch.ac_socket",
+                "min_power": 70.0,
+                "start_time_heat_seconds": 150,
+                "start_time_cool_seconds": 90,
+            },
+            {},
+        ],
+    )
+    after = dict(_ac_subentry(climate_entry).data)
+    assert after.pop("start_time_heat_seconds") == 150
+    assert after.pop("start_time_cool_seconds") == 90
+    del before["start_time_heat_seconds"], before["start_time_cool_seconds"]
+    assert after == before
+
+
+async def test_ac_subentry_from_before_shows_the_default_start_times(
+    hass: HomeAssistant, climate_entry: MockConfigEntry
+) -> None:
+    """Data without the keys (an entry of before): the form shows 120 and 60."""
+    old = {
+        **AC_INPUT,
+        **AC_POWER_INPUT,
+        "min_power": 20.0,
+        "power_hysteresis_percent": 20,
+        "power_delay_seconds": 10,
+        "power_tolerance_seconds": 60,
+    }
+    hass.config_entries.async_add_subentry(
+        climate_entry,
+        ConfigSubentry(
+            data=old, subentry_type=SUBENTRY_TYPE_AC, title="Old", unique_id=None
+        ),
+    )
+    sub = _ac_subentry(climate_entry)
+    result = await hass.config_entries.subentries.async_init(
+        (climate_entry.entry_id, SUBENTRY_TYPE_AC),
+        context={"source": SOURCE_RECONFIGURE, "subentry_id": sub.subentry_id},
+    )
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], AC_INPUT
+    )
+    assert result["step_id"] == "power"
+    defaults = {
+        key.schema: key.default()
+        for key in result["data_schema"].schema
+        if key.default is not vol.UNDEFINED
+    }
+    assert defaults["start_time_heat_seconds"] == 120
+    assert defaults["start_time_cool_seconds"] == 60
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], AC_POWER_INPUT
+    )
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {})
+    assert result["reason"] == "reconfigure_successful"
+    data = _ac_subentry(climate_entry).data
+    assert data["start_time_heat_seconds"] == 120
+    assert data["min_power"] == 20.0
+    assert data["power_entity"] == "sensor.ac_power"
+
+
+@pytest.mark.parametrize("seconds", [59, 601])
+async def test_ac_start_time_stays_between_a_cycle_and_ten_minutes(
+    hass: HomeAssistant, climate_entry: MockConfigEntry, seconds: int
+) -> None:
+    """Less than a balancing cycle would not change the window of an attempt."""
+    result = await _ac(hass, climate_entry, AC_INPUT)
+    with pytest.raises(InvalidData):
+        await hass.config_entries.subentries.async_configure(
+            result["flow_id"], {**AC_POWER_INPUT, "start_time_heat_seconds": seconds}
+        )
 
 
 async def test_ac_thermostat_refuses_a_taken_air_conditioner(

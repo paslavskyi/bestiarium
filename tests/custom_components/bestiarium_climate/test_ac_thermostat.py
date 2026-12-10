@@ -81,13 +81,20 @@ class Units:
         margin: float = 1.0,
         hvac_modes: list[str] | None = None,
         options: dict[str, int] | None = None,
+        subentry: dict[str, Any] | None = None,
+        room: str = "18",
+        cooling: bool = False,
     ) -> None:
-        """Set up the entry: the air conditioners in auto, heating to 21 °C."""
+        """
+        Set up the entry: the air conditioners in auto, heating to 21 °C.
+
+        `subentry` adds to the air conditioners' data; `cooling`: auto cools.
+        """
         self.units = units
         for unit in units:
             self._show(unit, "off", temperature=24, fan_mode="auto", modes=hvac_modes)
             self.hass.states.async_set(f"sensor.{unit}_power", str(OFF_W))
-            self.hass.states.async_set(f"sensor.{unit}_temperature", "18")
+            self.hass.states.async_set(f"sensor.{unit}_temperature", room)
             if socket:
                 self.hass.states.async_set(f"switch.{unit}_socket", STATE_ON)
         if floor:
@@ -128,6 +135,7 @@ class Units:
                     "power_delay_seconds": 10,
                     "power_tolerance_seconds": 60,
                     **({"power_socket": f"switch.{unit}_socket"} if socket else {}),
+                    **(subentry or {}),
                 },
             )
             for unit in units
@@ -169,6 +177,8 @@ class Units:
         assert await self.hass.config_entries.async_setup(self.entry.entry_id)
         await self.hass.async_block_till_done()
         for unit in units:
+            if cooling:
+                await self.select_auto_mode(unit, "cooling")
             await self.target(unit, 21)
             await self.hvac(unit, "auto")
         if floor:
@@ -465,7 +475,8 @@ async def test_start_not_confirmed_by_power_is_an_attempt(units: Units) -> None:
     """An AC that hears nothing: after the attempts, "Not responding"."""
     units.deaf.add("ac_1")
     await units.setup()
-    await units.tick(10 * MINUTE)
+    # Seven attempts, each of the start time of heating (120 s, FR-040)
+    await units.tick(16 * MINUTE)
     assert units.state("ac_1") == "unresponsive"
 
 

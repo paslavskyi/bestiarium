@@ -192,6 +192,8 @@
             "power_tolerance_seconds": "Power tolerance (s)",
             "power_hysteresis_percent": "Hysteresis (%)",
             "power_delay_seconds": "Delay (s)",
+            "start_time_heat_seconds": "Start time: heating (s)",
+            "start_time_cool_seconds": "Start time: cooling (s)",
             "power_socket": "Power socket"
           },
           "data_description": {
@@ -200,6 +202,8 @@
             "power_tolerance_seconds": "No power data is shown (the switch unavailable) only after this long",
             "power_hysteresis_percent": "On goes to off only below the minimum power minus this share of it",
             "power_delay_seconds": "A change of the state (and no power data) is shown only after it has lasted this long",
+            "start_time_heat_seconds": "How long after an \"on\" sent for heating the air conditioner may take to show its power before the start counts as failed. Not less than 60 s",
+            "start_time_cool_seconds": "The same for cooling, usually shorter. Not less than 60 s",
             "power_socket": "Optional. Cut when the air conditioner does not turn off after the attempts; never turned back on by the thermostat"
           }
         },
