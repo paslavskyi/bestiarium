@@ -225,6 +225,7 @@ async def test_the_devices_of_the_air_conditioner_thermostat(
         assert hass.states.get(entity_id(domain, unique_id)) is not None
     for domain, unique_id in (
         ("number", "mock_hisense_2_sensor_offset"),
+        ("number", "mock_hisense_2_warmup"),
         ("button", "mock_hisense_2_remote_off"),
     ):
         assert _category(hass, entity_id(domain, unique_id)) is EntityCategory.CONFIG

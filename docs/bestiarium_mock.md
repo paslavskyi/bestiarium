@@ -190,6 +190,7 @@ a tester (its number), so a scenario may set it too. `hisense` has no room.
 | `switch` "IR lost" | `mock_hisense_ir_lost` | config | no frame reaches the unit |
 | `switch` "Ignores off" | `mock_hisense_ignores_off` | config | the unit runs on after "off" |
 | `number` "Sensor offset" | `mock_hisense_sensor_offset` | config | −5…5 °C, default 0: how much warmer than the room its own sensor reads (it idles sooner); restored |
+| `number` "Warm-up" | `mock_hisense_warmup` | config | 0…300 s, default 0 (DEV-023): after the unit is turned on it draws 10 W (above standby, below the 20 W at which the stand's thermostat reads "running") for this long, then the power of its mode; an "off" ends it; a frame to a unit that runs does not start it; restored. The unit of 2026-12-10 took about a minute to show 70 W |
 | `button` "Remote: off" | `mock_hisense_remote_off` | config | the unit turned off with its remote: no frame, HA's assumed state stays as it was (scenario 8) |
 
 The entities of `mock_hisense_2` are the same, `mock_hisense_2_…`.
@@ -338,6 +339,7 @@ and fails if HA did not load them.
    | `hisense_display` | scenario 6 (DEV-012): reset; heat 24 °C; the display off (one display frame); the target 26 °C: two frames 3 s apart, the first only lights the display ("Last frame": only lit the display, then carried out); off: one frame |
    | `ac_auto` | scenario 3 (DEV-013): reset; room 6 at 18 °C, target 21, "Stand AC thermostat" in auto: one frame "heat 22 °C" (the margin), 1200 W, "Normal"; the room rises 0.6 °C a minute; at about 20.7 °C a frame "off", 5 W |
    | `ac_idle` | scenario 3: reset; "Sensor offset" 2; the same start; at a room of 20 °C the unit idles (40 W), the room stays; for 3 minutes the thermostat still heats, no frame, "Normal"; then the room at 21 °C: a frame "off" |
+   | `slow_ac_start` | DEV-023, FR-040.6: reset; room 6 at 18 °C; "Warm-up" 50 s; the load just below yellow; "Stand AC thermostat" in auto (the unit draws 10 W for 50 s); 2 s later the load goes 100 W over the yellow threshold, then three times 10 s below, 10 s over (the zone: yellow, pause, green, yellow); 30 s later the load is back below: the thermostat stays "Normal" and sends no "off", the unit gets to 1200 W; the "off" of the thermostat would be the failure. The reset sets "Warm-up" back to 0 |
    | `ac_auto_cool` | scenario 4: reset; "Auto mode" "Cool"; room 26 °C, target 23, auto: a frame "cool 22 °C", the room falls; at about 23.3 °C "off" |
    | `ac_stepwise` | scenario 7: reset; auto, running; the knob "Ignores off"; the room at 23 °C: "off" three times a minute apart (ignored, the unit runs or idles), "Does not turn off", the event "out of control", then the socket cut (0 W) and the event "power cut" |
    | `ac_off_against` | scenario 7: reset (the thermostat off); "Stand Hisense 2" set to heat 24 °C from its own card: it runs against the thermostat, which sends "off" at once |

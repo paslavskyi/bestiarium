@@ -38,6 +38,8 @@ from .layout import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from .ha import HomeAssistant, Registry
 
 
@@ -710,7 +712,7 @@ def scenario_scripts(reg: Registry) -> dict[str, dict[str, Any]]:
             ],
         },
         **_hisense_scenarios(reg, reset),
-        **_ac_scenarios(reg, reset),
+        **_ac_scenarios(reg, reset, grid_at),
         **_power_scenarios(reg, reset),
         "unstable_tuya": {
             "alias": "Стенд: нестабільна Tuya",
@@ -860,6 +862,11 @@ def _ac_reset(reg: Registry) -> list[dict[str, Any]]:
         },
         {
             "action": "number.set_value",
+            "target": {"entity_id": _ac_knob(reg, "number", "warmup")},
+            "data": {"value": 0},
+        },
+        {
+            "action": "number.set_value",
             "target": {
                 "entity_id": reg.mock(
                     "number", f"mock_{AC_THERMOSTAT[1]}_mock_temperature"
@@ -870,7 +877,11 @@ def _ac_reset(reg: Registry) -> list[dict[str, Any]]:
     ]
 
 
-def _ac_scenarios(reg: Registry, reset: dict[str, Any]) -> dict[str, dict[str, Any]]:
+def _ac_scenarios(
+    reg: Registry,
+    reset: dict[str, Any],
+    grid_at: Callable[[int, int], list[dict[str, Any]]],
+) -> dict[str, dict[str, Any]]:
     """
     Return the scenarios of the air conditioner thermostat (DEV-013).
 
@@ -878,6 +889,7 @@ def _ac_scenarios(reg: Registry, reset: dict[str, Any]) -> dict[str, dict[str, A
     follows; idling at the setpoint holds the place. 4: auto cools. 7: the
     stepwise "off" with its socket; on past an "off" thermostat. 8: the
     remote and the card past the thermostat; manual leaves them alone.
+    A slow start, the zone turning yellow after it (DEV-023).
     """
     name, thermometer, hisense, _ = AC_THERMOSTAT
     thermostat = reg.thermostat(name)
@@ -950,6 +962,36 @@ def _ac_scenarios(reg: Registry, reset: dict[str, Any]) -> dict[str, dict[str, A
                 },
                 room(26),
                 *mode("auto", 23),
+            ],
+        },
+        "slow_ac_start": {
+            "alias": "Стенд: кондиціонер — повільний запуск у жовтій зоні",
+            "icon": "mdi:timer-sand",
+            # The unit draws 10 W for 50 s after its start (below the 20 W
+            # of the stand's thermostat), the zone turns yellow 2 s after the
+            # start and changes: the start time of heating (120 s) keeps it
+            "sequence": [
+                reset,
+                room(18),
+                knob("number.set_value", "number", "warmup", value=50),
+                *grid_at(YELLOW_W, -300),
+                wait(5),
+                *mode("auto"),
+                wait(2),
+                *grid_at(YELLOW_W, 100),
+                {
+                    "repeat": {
+                        "count": 3,
+                        "sequence": [
+                            wait(10),
+                            *grid_at(YELLOW_W, -100),
+                            wait(10),
+                            *grid_at(YELLOW_W, 100),
+                        ],
+                    }
+                },
+                wait(30),
+                *grid_at(YELLOW_W, -300),
             ],
         },
         "ac_stepwise": {

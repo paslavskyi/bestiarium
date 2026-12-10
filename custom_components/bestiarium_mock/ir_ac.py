@@ -7,7 +7,8 @@ whole state; while the display is off, a frame other than "off" only lights
 it; the display button switches it. Its power is its mock socket's: it draws
 by its state, and a socket cut turns it off and leaves it deaf. Knobs: "IR
 lost" (it hears nothing), "Ignores off", "Sensor offset" (its own sensor
-reads warmer than the room), "Remote: off" (turned off without a frame).
+reads warmer than the room), "Remote: off" (turned off without a frame),
+"Warm-up" (how long after turning on it draws only the little of waking up).
 
 One with a room warms or cools it while it heats or cools, and idles once
 its own sensor reaches the setpoint (DEV-013).
@@ -18,6 +19,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from homeassistant.core import callback
+from homeassistant.helpers.event import async_call_later
 
 from ..bestiarium_ir.kelon168 import (  # noqa: TID252
     Kelon168Action,
@@ -29,8 +31,9 @@ from .const import IR_AC_POWER_W, IR_AC_ROOM_STEP_C, LOGGER, IrFrameOutcome
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from datetime import datetime
 
-    from homeassistant.core import CALLBACK_TYPE
+    from homeassistant.core import CALLBACK_TYPE, HomeAssistant
 
     from .const import MockIrAcSpec
     from .faults import MockSocket
@@ -47,8 +50,11 @@ STATES: dict[Kelon168Mode, str] = {
 class MockIrAc:
     """The unit: its state, its display, its knobs and the last frame it heard."""
 
-    def __init__(self, spec: MockIrAcSpec, socket: MockSocket) -> None:
+    def __init__(
+        self, hass: HomeAssistant, spec: MockIrAcSpec, socket: MockSocket
+    ) -> None:
         """Start off, the display on."""
+        self._hass = hass
         self.spec = spec
         self._socket = socket
         self.power = False
@@ -59,6 +65,9 @@ class MockIrAc:
         self.ir_lost = False
         self.ignores_off = False
         self.sensor_offset = 0.0
+        # How long it draws only the little of waking up after turning on
+        self.warmup_seconds = 0.0
+        self._unsub_warmup: CALLBACK_TYPE | None = None
         # Its own sensor at the setpoint while it heats or cools
         self.idle = False
         self.last_frame: Kelon168Command | None = None
@@ -92,6 +101,7 @@ class MockIrAc:
         """Stop following the socket."""
         if self._unsub_socket:
             self._unsub_socket()
+        self._end_warmup()
 
     @callback
     def restore(
@@ -121,9 +131,16 @@ class MockIrAc:
         self._changed()
 
     @callback
+    def set_warmup(self, seconds: float) -> None:
+        """Set how long a unit turned on draws only the little of waking up."""
+        self.warmup_seconds = seconds
+        self._changed()
+
+    @callback
     def remote_off(self) -> None:
         """Turn the unit off as its remote does: no frame of the emitter."""
         self.power = False
+        self._end_warmup()
         self._draw()
 
     @callback
@@ -155,7 +172,12 @@ class MockIrAc:
             return
         frame = Kelon168Command.from_raw_timings(timings)
         self.last_frame = frame
+        was_on = self.power
         self.last_outcome = self._carry_out(frame)
+        if self.power and not was_on:
+            self._start_warmup()
+        elif not self.power:
+            self._end_warmup()
         self._draw()
 
     def _carry_out(self, frame: Kelon168Command | None) -> IrFrameOutcome:
@@ -181,13 +203,32 @@ class MockIrAc:
         """Turn the unit off when its socket is cut."""
         if not self._socket.physical_on and self.power:
             self.power = False
+            self._end_warmup()
             self._draw()
+
+    def _start_warmup(self) -> None:
+        """Draw only the little of waking up for the warm-up, if it has one."""
+        if self.warmup_seconds > 0:
+            self._unsub_warmup = async_call_later(
+                self._hass, self.warmup_seconds, self._warmed_up
+            )
+
+    def _end_warmup(self) -> None:
+        if self._unsub_warmup:
+            self._unsub_warmup()
+            self._unsub_warmup = None
+
+    @callback
+    def _warmed_up(self, _now: datetime) -> None:
+        self._unsub_warmup = None
+        self._draw()
 
     def _draw(self) -> None:
         """Draw the power of the state from the socket; tell the listeners."""
         state = self.state
         idle = self.idle and state in ("heat", "cool")
-        self._socket.set_power(IR_AC_POWER_W["idle" if idle else state])
+        key = "wake" if self._unsub_warmup else "idle" if idle else state
+        self._socket.set_power(IR_AC_POWER_W[key])
         self._changed()
 
     def _changed(self) -> None:

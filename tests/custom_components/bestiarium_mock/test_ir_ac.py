@@ -488,3 +488,60 @@ async def test_the_room_of_a_unit_without_one_is_untouched(
         ).state
         for spec in MOCK_THERMOMETERS
     }
+
+
+async def test_warmup_draws_only_the_little_of_waking_up(
+    hass: HomeAssistant,
+    stand: MockDevicesCoordinator,
+    ac: MockIrAc,  # noqa: ARG001
+    entity_id: EntityId,
+    advance: Advance,
+) -> None:
+    """DEV-023: for the warm-up after turning on it draws 10 W, then its mode's."""
+    await hass.services.async_call(
+        "number",
+        "set_value",
+        {"entity_id": entity_id("number", "mock_hisense_warmup"), "value": 50},
+        blocking=True,
+    )
+    await _send(hass, entity_id, _heat())
+    assert _power(stand) == 10
+    await advance(49)
+    assert _power(stand) == 10
+    await advance(2)
+    assert _power(stand) == 1200
+    # A frame to a unit that runs does not warm it up again
+    await _send(hass, entity_id, _heat(26))
+    assert _power(stand) == 1200
+
+
+async def test_off_ends_the_warmup(
+    hass: HomeAssistant,
+    stand: MockDevicesCoordinator,
+    ac: MockIrAc,  # noqa: ARG001
+    entity_id: EntityId,
+    advance: Advance,
+) -> None:
+    """Turned off in its warm-up, it draws standby and the warm-up does not return."""
+    await hass.services.async_call(
+        "number",
+        "set_value",
+        {"entity_id": entity_id("number", "mock_hisense_warmup"), "value": 50},
+        blocking=True,
+    )
+    await _send(hass, entity_id, _heat())
+    await _send(hass, entity_id, _heat(power=False, action=Kelon168Action.POWER))
+    assert _power(stand) == 5
+    await advance(60)
+    assert _power(stand) == 5
+
+
+async def test_no_warmup_by_default(
+    stand: MockDevicesCoordinator,
+    ac: MockIrAc,  # noqa: ARG001
+    hass: HomeAssistant,
+    entity_id: EntityId,
+) -> None:
+    """The stand as before: the power of the mode at once."""
+    await _send(hass, entity_id, _heat())
+    assert _power(stand) == 1200
