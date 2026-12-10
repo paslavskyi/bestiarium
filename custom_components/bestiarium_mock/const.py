@@ -200,7 +200,7 @@ IR_AC_POWER_W: dict[str, float] = {
     # Heating or cooling with its own sensor at the setpoint
     "idle": 40,
     # Just turned on, within its warm-up: above standby, below what the stand's
-    # thermostat reads as running (20 W); the unit of 2026-12-10 drew 27-44 W
+    # thermostat reads as running (20 W); a real unit draws 27-44 W
     "wake": 10,
 }
 

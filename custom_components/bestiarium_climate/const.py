@@ -40,13 +40,6 @@ CONF_POWER_SOCKET = "power_socket"
 DEFAULT_POWER_HYSTERESIS_PERCENT = 20
 DEFAULT_POWER_DELAY_SECONDS = 10
 DEFAULT_POWER_TOLERANCE_SECONDS = 60
-# How long an air conditioner has to show its power after an "on", by the mode
-# it was sent in (FR-040); never less than a balancing cycle
-CONF_START_TIME_HEAT = "start_time_heat_seconds"
-CONF_START_TIME_COOL = "start_time_cool_seconds"
-DEFAULT_START_TIME_HEAT_SECONDS = 120
-DEFAULT_START_TIME_COOL_SECONDS = 60
-MAX_START_TIME_SECONDS = 600
 # A universal thermostat's switch runs at or above it (an idling AC ~40 W)
 DEFAULT_UNIVERSAL_MIN_POWER = 20.0
 
@@ -79,6 +72,13 @@ CAPACITY_STEP = 1
 
 # Balancing
 BALANCING_INTERVAL_SECONDS = 60
+# How long an air conditioner has to show its power after an "on", by the mode
+# it was sent in (FR-040); never less than a balancing cycle
+CONF_START_TIME_HEAT = "start_time_heat_seconds"
+CONF_START_TIME_COOL = "start_time_cool_seconds"
+DEFAULT_START_TIME_HEAT_SECONDS = 120
+DEFAULT_START_TIME_COOL_SECONDS = 60
+MAX_START_TIME_SECONDS = 600
 MIN_START_TIME_SECONDS = BALANCING_INTERVAL_SECONDS
 EVENT_DEVICE_ROTATED_IN = "bestiarium_climate_device_rotated_in"
 EVENT_DEVICE_ROTATED_OUT = "bestiarium_climate_device_rotated_out"

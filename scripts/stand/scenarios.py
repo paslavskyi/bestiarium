@@ -930,6 +930,11 @@ def _ac_scenarios(
 
     # Started and confirmed by power: the start's step, the power's delay
     started = wait(60)
+    green = reg.entity_id("binary_sensor", MODE, "power_load_green")
+    power = reg.mock("sensor", f"mock_{AC_THERMOSTAT[3]}_power")
+    # The load of the home before a start: the unit running keeps it below
+    # yellow by more than the zones' margin, and its start fits under red
+    calm = YELLOW_W - AC_RUNNING_W - 600
     return {
         "ac_auto": {
             "alias": "Стенд: кондиціонер — авто гріє",
@@ -967,31 +972,43 @@ def _ac_scenarios(
         "slow_ac_start": {
             "alias": "Стенд: кондиціонер — повільний запуск у жовтій зоні",
             "icon": "mdi:timer-sand",
-            # The unit draws 10 W for 50 s after its start (below the 20 W
-            # of the stand's thermostat), the zone turns yellow 2 s after the
-            # start and changes: the start time of heating (120 s) keeps it
+            # The unit draws 10 W for 50 s after its start (below the 20 W of
+            # the stand's thermostat). The load is calm, so that the start
+            # fits under red and the unit running keeps the zone green; once
+            # the zone is green the thermostat starts the unit; 2 s later the
+            # zone turns yellow and then changes (pause, yellow) within the
+            # warm-up; the start time of heating (120 s) keeps the unit
             "sequence": [
                 reset,
                 room(18),
                 knob("number.set_value", "number", "warmup", value=50),
-                *grid_at(YELLOW_W, -300),
-                wait(5),
-                *mode("auto"),
-                wait(2),
-                *grid_at(YELLOW_W, 100),
+                *grid_at(calm, 0),
                 {
-                    "repeat": {
-                        "count": 3,
-                        "sequence": [
-                            wait(10),
-                            *grid_at(YELLOW_W, -100),
-                            wait(10),
-                            *grid_at(YELLOW_W, 100),
-                        ],
-                    }
+                    "wait_template": f"{{{{ is_state('{green}', 'on') }}}}",
+                    "timeout": {"minutes": 2},
+                    "continue_on_timeout": False,
                 },
-                wait(30),
-                *grid_at(YELLOW_W, -300),
+                *mode("auto"),
+                # The thermostat starts the unit at its next cycle
+                {
+                    "wait_template": (
+                        f"{{{{ states('{power}') | float(0) > {AC_STANDBY_W} }}}}"
+                    ),
+                    "timeout": {"minutes": 2},
+                    "continue_on_timeout": False,
+                },
+                wait(2),
+                *grid_at(YELLOW_W, 150),
+                wait(8),
+                *grid_at(YELLOW_W, -750),
+                wait(6),
+                *grid_at(YELLOW_W, 150),
+                wait(8),
+                *grid_at(YELLOW_W, -750),
+                wait(6),
+                *grid_at(YELLOW_W, 150),
+                wait(6),
+                *grid_at(calm, 0),
             ],
         },
         "ac_stepwise": {

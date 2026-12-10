@@ -28,8 +28,8 @@ pytestmark = pytest.mark.usefixtures("enable_custom_integrations")
 
 __all__ = ["units"]
 
-# The kitchen's air conditioner of 2026-12-10, as the form of any home has it
-KITCHEN = {"min_power": 70.0}
+# An air conditioner that takes a minute to show 70 W, of which it draws 27-44 W
+HIGH_THRESHOLD = {"min_power": 70.0}
 COOL_20 = ("set_temperature", {"hvac_mode": "cool", "temperature": 20})
 
 
@@ -92,12 +92,12 @@ async def test_an_old_subentry_has_the_default_times(units: Units) -> None:
 
 async def test_a_slow_start_in_a_changing_zone_is_not_turned_out(units: Units) -> None:
     """
-    The unit of SRC-308 wakes for 50 s, the zone turns yellow 2 s after its start.
+    The unit wakes for 50 s, the zone turns yellow 2 s after its start.
 
     The zone changes meanwhile; the unit stays, and the power comes.
     """
     units.deaf.add("ac_1")
-    await units.setup(zones=True, subentry=KITCHEN)
+    await units.setup(zones=True, subentry=HIGH_THRESHOLD)
     assert units.frames("ac_1") == [HEAT_22]
     # What the sensor shows moves (2 W, then 27-44 W); the switch, read by the
     # power of 70 W, does not change: the start goes on
@@ -141,7 +141,7 @@ async def test_a_start_that_never_comes_ends_with_the_time(units: Units) -> None
     green as before.
     """
     units.deaf.add("ac_1")
-    await units.setup(zones=True, subentry=KITCHEN)
+    await units.setup(zones=True, subentry=HIGH_THRESHOLD)
     units.zone("yellow")
     await units.tick(100, step=5)
     assert _control(units).expected_on
@@ -182,7 +182,7 @@ async def test_the_red_zone_turns_out_a_start_under_way(units: Units) -> None:
 async def test_a_unit_that_runs_ends_the_wait(units: Units) -> None:
     """Power over the threshold is the answer: the series closes, no second "on"."""
     units.deaf.add("ac_1")
-    await units.setup(subentry=KITCHEN)
+    await units.setup(subentry=HIGH_THRESHOLD)
     await units.change_past_the_thermostat("ac_1", "heat", temperature=22)
     await units.tick(5 * 60, step=5)
     assert _ons(units) == 1
