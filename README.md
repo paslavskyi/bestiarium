@@ -68,7 +68,7 @@ Each integration is added through the Home Assistant UI via **Settings → Devic
 
 The project uses a devcontainer for development. Open in VS Code or Cursor with the Dev Containers extension.
 
-Requires Python 3.14 and Home Assistant 2026.11 or newer. The tests run on Home Assistant 2026.11.3 (`requirements.txt`) and 2026.12.0 (`requirements-ha-2026.12.txt`).
+Requires Python 3.14 and Home Assistant 2026.11 or newer. The tests run on Home Assistant 2026.11.3 (`requirements.txt`) and 2026.12.2 (`requirements-ha-2026.12.txt`).
 
 ```bash
 # Install dependencies
