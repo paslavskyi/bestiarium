@@ -371,7 +371,7 @@ reloaded once. This is how HA adds extra modules to its pages; it concerns only
 the first install, not updates.
 
 **Files.** `power-flow-model.js` — pure functions (`readings`, `flowModel`,
-`kw`, `hours`, `skeleton`), tested with `node --test` (`make test-card`, part
+`power`, `hours`, `skeleton`), tested with `node --test` (`make test-card`, part
 of `make test` and of CI). `power-flow-card.js` — the element: it builds the
 scheme once and on each state update only switches classes, a CSS speed and
 texts; the dots run by a CSS animation (`stroke-dashoffset`), no JS per
@@ -410,6 +410,11 @@ of them (an unknown key is an error):
 
 Powers are read in kW, or in W by their `unit_of_measurement`.
 
+**How a power reads** (DEV-024, FR-041), on every node by one rule: rounded
+to 10 W, below 1 000 W in whole watts («720 Вт»), from 1 000 W in kW with
+one decimal and a decimal comma («1,2 кВт»; 996 W is «1,0 кВт»). No sign:
+the words tell the direction («віддає», «заряд»).
+
 **Flows** (below 0.05 kW nothing flows; the grid–inverter exchange below 0.15 kW):
 
 - Where the home is fed from (DEV-018): the home's ATS takes the grid
@@ -433,10 +438,10 @@ Powers are read in kW, or in W by their `unit_of_measurement`.
   to the grid (the inverter gives the sun through its grid input); in
   between, or with the exchange unknown (no reading, the grid relay
   unknown), the wire is connected without a flow.
-- "Мережа" shows the grid's power, "віддає N кВт" when it is negative (a feed
+- "Мережа" shows the grid's power, "віддає N" when it is negative (a feed
   into the grid), "є" within the threshold, "немає" without the grid.
   "Інвертор" shows "живить дім" while it feeds the home, "у резерві" while
-  the home is on the grid, with a second line "віддає N кВт" while it gives
+  the home is on the grid, with a second line "віддає N" while it gives
   to the grid.
 - "Сонце → Інвертор" flows above the threshold.
 - The battery follows its flow sensor, which sees a flow only once the
@@ -446,6 +451,12 @@ Powers are read in kW, or in W by their `unit_of_measurement`.
   unknown sun counts as none, since the cloud often goes with the grid
   (DEV-014-06, 1). A charge comes from the sensor
   only: the sun's surplus may meet a full battery.
+- "Батарея" shows the charge, and while the battery flows its direction
+  and power: «98 % · заряд 540 Вт», «98 % · віддає 1,2 кВт»; a second line
+  «до повного …» or «вистачить …». The power is the `battery_flow` sensor's
+  as is, only while the sensor itself shows that flow: the card smooths and
+  computes nothing, an averaged value is the installation's sensor. The
+  card's own estimate of a discharge above has no number («91 % · віддає»).
 - A flowing wire's dots run faster with more power:
   `max(0.35, 1.6 − kW × 0.35)` s, in 0.05 s steps.
 - An unavailable or missing entity is "—" on its node and no flow on its

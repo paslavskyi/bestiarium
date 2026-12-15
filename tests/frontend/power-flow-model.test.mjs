@@ -7,8 +7,8 @@ import {
   DEFAULTS,
   flowModel,
   hours,
-  kw,
   layoutFor,
+  power,
   readings,
   skeleton,
   tapHint,
@@ -77,7 +77,7 @@ test("DEV-018 criterion 1: the home on the grid, the inverter gives the sun to t
 
 test("DEV-018 criterion 2: a negative grid reading is a feed into the grid", () => {
   const m = metered(1100, -200);
-  assert.deepEqual(m.nodes.grid.lines, ["віддає 0,2 кВт"]);
+  assert.deepEqual(m.nodes.grid.lines, ["віддає 200 Вт"]);
   assert.deepEqual(m.nodes.inv.lines, ["у резерві", "віддає 1,3 кВт"]);
   assert.equal(m.wires.gridInv.status, "flow");
   assert.equal(m.wires.gridInv.reverse, true);
@@ -187,12 +187,12 @@ test("the idle inverter's draw and the meters' jitter are no exchange", () => {
   const giving = model({ homeKw: 1.2, gridKw: 1.0 });
   assert.equal(giving.wires.gridInv.status, "flow");
   assert.equal(giving.wires.gridInv.reverse, true);
-  assert.deepEqual(giving.nodes.inv.lines, ["у резерві", "віддає 0,2 кВт"]);
+  assert.deepEqual(giving.nodes.inv.lines, ["у резерві", "віддає 200 Вт"]);
 });
 
 test("the grid node keeps the meter's threshold: a feed into the grid is a fact", () => {
-  assert.deepEqual(model({ homeKw: 1.2, gridKw: -0.1 }).nodes.grid.lines, ["віддає 0,1 кВт"]);
-  assert.deepEqual(model({ homeKw: 1.2, gridKw: 0.1 }).nodes.grid.lines, ["0,1 кВт"]);
+  assert.deepEqual(model({ homeKw: 1.2, gridKw: -0.1 }).nodes.grid.lines, ["віддає 100 Вт"]);
+  assert.deepEqual(model({ homeKw: 1.2, gridKw: 0.1 }).nodes.grid.lines, ["100 Вт"]);
   for (const gridKw of [0.04, -0.04]) {
     assert.deepEqual(model({ homeKw: 1.2, gridKw }).nodes.grid.lines, ["є"], gridKw);
   }
@@ -202,7 +202,7 @@ test("an unknown home on the grid leaves the exchange unknown", () => {
   const m = model({ homeKw: null, gridKw: -0.5 });
   assert.equal(m.wires.gridInv.status, "idle");
   assert.deepEqual(m.nodes.inv.lines, ["у резерві"]);
-  assert.deepEqual(m.nodes.grid.lines, ["віддає 0,5 кВт"]);
+  assert.deepEqual(m.nodes.grid.lines, ["віддає 500 Вт"]);
 });
 
 test("the grid relay is a default the card can override", () => {
@@ -227,7 +227,7 @@ test("criterion 3: powerful with solar charging", () => {
   assert.equal(m.wires.sun.status, "flow");
   assert.equal(m.wires.invBat.status, "flow");
   assert.equal(m.wires.invBat.reverse, false);
-  assert.deepEqual(m.nodes.bat.lines, ["91 % · заряд", "до повного ≈1,5 год"]);
+  assert.deepEqual(m.nodes.bat.lines, ["91 % · заряд 600 Вт", "до повного ≈1,5 год"]);
 });
 
 test("criterion 4: self-sufficiency without sun discharges the battery into the home", () => {
@@ -241,7 +241,7 @@ test("criterion 4: self-sufficiency without sun discharges the battery into the 
   assert.equal(m.wires.invBat.status, "flow");
   assert.equal(m.wires.invBat.reverse, true);
   assert.equal(m.wires.invHome.status, "flow");
-  assert.deepEqual(m.nodes.bat.lines, ["91 % · віддає", "вистачить ≈7,5 год"]);
+  assert.deepEqual(m.nodes.bat.lines, ["91 % · віддає 900 Вт", "вистачить ≈7,5 год"]);
 });
 
 test("criterion 4: without a grid behind the inverter the battery discharges before its sensor sees it", () => {
@@ -279,7 +279,7 @@ test("the battery exception never overrides a charge the sensor sees", () => {
   assert.equal(m.wires.invBat.status, "flow");
   assert.equal(m.wires.invBat.reverse, false);
   assert.equal(m.wires.invBat.speed, model({ batteryKw: -0.4 }).wires.invBat.speed);
-  assert.deepEqual(m.nodes.bat.lines, ["91 % · заряд", "до повного ≈2 год"]);
+  assert.deepEqual(m.nodes.bat.lines, ["91 % · заряд 400 Вт", "до повного ≈2 год"]);
 });
 
 test("the scheme is narrow while the wide captions would be under 11 px", () => {
@@ -359,9 +359,7 @@ test("criterion 7: missing entity is unavailable", () => {
 });
 
 test("criterion 9: numbers use a decimal comma", () => {
-  assert.equal(kw(1.25), "1,3 кВт");
-  assert.equal(kw(-0.6), "0,6 кВт");
-  assert.equal(kw(2), "2 кВт");
+  assert.equal(power(1.25), "1,3 кВт");
   assert.equal(hours(7.5), "≈7,5 год");
   assert.equal(hours(3), "≈3 год");
 });
@@ -369,7 +367,7 @@ test("criterion 9: numbers use a decimal comma", () => {
 test("criterion 10: no estimate without a flow or with an unknown estimate", () => {
   assert.deepEqual(
     model({ gridHome: false, gridInverter: false, homeKw: 0.9, batteryKw: 0.9 }).nodes.bat.lines,
-    ["91 % · віддає"],
+    ["91 % · віддає 900 Вт"],
   );
   assert.deepEqual(model({ hoursLeft: 7.5, hoursToFull: 1.5 }).nodes.bat.lines, ["91 %"]);
   assert.equal(readings(CALM_STATES, DEFAULTS).hoursToFull, null);
@@ -453,4 +451,79 @@ test("DEV-020 criterion 3: no tap, no hint, whatever the card's hint", () => {
 
 test("an empty hint hides the hint of a tap", () => {
   assert.equal(tapHint({ navigation_path: PATH, navigation_hint: "" }), "");
+});
+
+// DEV-024 (FR-041): every power by one rule, the battery's from its sensor
+
+test("FR-041 criterion 1: below 1 kW a power is in watts, by 10 W", () => {
+  assert.deepEqual(model({ sunKw: 0.724 }).nodes.sun.lines, ["720 Вт"]);
+  assert.equal(power(0.725), "730 Вт");
+  assert.equal(power(0.994), "990 Вт");
+  assert.equal(power(0.06), "60 Вт");
+});
+
+test("FR-041 criterion 2: from 1 kW a power is in kW with one decimal", () => {
+  assert.deepEqual(model({ sunKw: 1.24 }).nodes.sun.lines, ["1,2 кВт"]);
+  assert.deepEqual(model({ sunKw: 0.996 }).nodes.sun.lines, ["1,0 кВт"]);
+  assert.equal(power(2), "2,0 кВт");
+  assert.equal(power(10.5), "10,5 кВт");
+  // Tenths by whole watts: 1.15 is no binary 1.1499…
+  assert.equal(power(1.15), "1,2 кВт");
+  assert.equal(power(1.05), "1,1 кВт");
+  // The direction is in the words: no sign
+  assert.equal(power(-0.6), "600 Вт");
+  assert.equal(power(-1.24), "1,2 кВт");
+});
+
+test("FR-041 criterion 3: the home, the grid and the inverter's exchange by the same rule", () => {
+  const m = model({ homeKw: 0.486, gridKw: -2.3 });
+  assert.deepEqual(m.nodes.home.lines, ["490 Вт"]);
+  assert.deepEqual(m.nodes.grid.lines, ["віддає 2,3 кВт"]);
+  assert.deepEqual(m.nodes.inv.lines, ["у резерві", "віддає 2,8 кВт"]);
+  assert.deepEqual(model({ homeKw: 0.486, gridKw: 0.2 }).nodes.inv.lines, ["у резерві", "віддає 290 Вт"]);
+});
+
+test("FR-041: a power in W and in kW reads the same", () => {
+  const reading = (state, unit) => ({ state, attributes: { unit_of_measurement: unit } });
+  const inWatts = {
+    ...CALM_STATES,
+    [DEFAULTS.home_power]: reading("486", "W"),
+    [DEFAULTS.sun_power]: reading("724", "W"),
+    [DEFAULTS.battery_flow]: reading("-540", "W"),
+  };
+  const inKilowatts = {
+    ...CALM_STATES,
+    [DEFAULTS.home_power]: reading("0.486", "kW"),
+    [DEFAULTS.sun_power]: reading("0.724", "kW"),
+    [DEFAULTS.battery_flow]: reading("-0.54", "kW"),
+  };
+  const watts = flowModel(readings(inWatts, DEFAULTS));
+  assert.deepEqual(watts.nodes, flowModel(readings(inKilowatts, DEFAULTS)).nodes);
+  assert.deepEqual(watts.nodes.home.lines, ["490 Вт"]);
+  assert.deepEqual(watts.nodes.sun.lines, ["720 Вт"]);
+  assert.equal(watts.nodes.bat.lines[0], "91 % · заряд 540 Вт");
+});
+
+test("FR-041 criterion 4: the battery's power is in its caption, the second line as it was", () => {
+  const charging = model({ charge: 98, sunKw: 1.8, batteryKw: -0.54, hoursToFull: 1.5 });
+  assert.deepEqual(charging.nodes.bat.lines, ["98 % · заряд 540 Вт", "до повного ≈1,5 год"]);
+  const discharging = model({ charge: 98, gridInverter: false, homeKw: 1.2, batteryKw: 1.2, hoursLeft: 7.5 });
+  assert.deepEqual(discharging.nodes.bat.lines, ["98 % · віддає 1,2 кВт", "вистачить ≈7,5 год"]);
+});
+
+test("FR-041 criterion 5: below the flow's threshold only the charge", () => {
+  for (const batteryKw of [0.04, -0.04, 0]) {
+    assert.deepEqual(model({ charge: 98, batteryKw, hoursLeft: 7.5 }).nodes.bat.lines, ["98 %"], batteryKw);
+  }
+});
+
+test("FR-041 criterion 5: the card's own estimate of a discharge has no number", () => {
+  const outage = { gridPresent: false, homeKw: 1.2 };
+  // The sensor does not see the discharge yet, or sees a charge: no number
+  for (const batteryKw of [null, 0, -0.3]) {
+    assert.deepEqual(model({ ...outage, batteryKw }).nodes.bat.lines, ["91 % · віддає"], batteryKw);
+  }
+  // The sensor sees it: its own value, not the estimate
+  assert.equal(model({ ...outage, batteryKw: 0.8 }).nodes.bat.lines[0], "91 % · віддає 800 Вт");
+  assert.equal(model({ ...outage, batteryKw: 1.5 }).nodes.bat.lines[0], "91 % · віддає 1,5 кВт");
 });
