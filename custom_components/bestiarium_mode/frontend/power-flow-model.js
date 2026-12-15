@@ -66,10 +66,18 @@ export function readings(states, entities) {
   };
 }
 
+// A power without its sign (the words tell the direction): by 10 W, in W below
+// 1 kW, else in kW with one decimal; tenths from whole watts, no binary 1.1499…
+export const power = (kilowatts) => {
+  const watts = Math.round((Math.abs(kilowatts) * 1000) / 10) * 10;
+  if (watts < 1000) return `${watts} Вт`;
+  const tenths = Math.round(watts / 100);
+  return `${Math.floor(tenths / 10)},${tenths % 10} кВт`;
+};
+
 const decimal = (value, step) =>
   String(Number((Math.round(Math.abs(value) / step) * step).toFixed(1))).replace(".", ",");
 
-export const kw = (value) => `${decimal(value, 0.1)} кВт`;
 export const hours = (value) => `≈${decimal(value, 0.5)} год`;
 
 const flows = (kilowatts, threshold = THRESHOLD) =>
@@ -125,18 +133,21 @@ export function flowModel(r) {
 
   let gridLines = [DASH];
   if (noGrid) gridLines = ["немає"];
-  else if (r.gridPresent && r.gridKw < -THRESHOLD) gridLines = [`віддає ${kw(r.gridKw)}`];
-  else if (r.gridPresent) gridLines = [flows(r.gridKw) ? kw(r.gridKw) : "є"];
+  else if (r.gridPresent && r.gridKw < -THRESHOLD) gridLines = [`віддає ${power(r.gridKw)}`];
+  else if (r.gridPresent) gridLines = [flows(r.gridKw) ? power(r.gridKw) : "є"];
 
   let sunLines = [DASH];
-  if (r.sunKw !== null) sunLines = [sunFlows ? kw(r.sunKw) : "немає"];
+  if (r.sunKw !== null) sunLines = [sunFlows ? power(r.sunKw) : "немає"];
 
   let invLines = [DASH];
   if (homeFromInv) invLines = ["живить дім"];
-  else if (homeFromGrid) invLines = ["у резерві", ...(giving ? [`віддає ${kw(exchangeKw)}`] : [])];
+  else if (homeFromGrid) invLines = ["у резерві", ...(giving ? [`віддає ${power(exchangeKw)}`] : [])];
 
   const charge = r.charge === null ? DASH : `${Math.round(r.charge)} %`;
-  const batLines = [charge + (discharging ? " · віддає" : charging ? " · заряд" : "")];
+  // The sensor's own power, only while it shows the flow the wire does: the
+  // card's estimate of a discharge has no number
+  const sensorPower = flows(r.batteryKw) && (r.batteryKw > 0) === discharging ? ` ${power(r.batteryKw)}` : "";
+  const batLines = [charge + (discharging ? ` · віддає${sensorPower}` : charging ? ` · заряд${sensorPower}` : "")];
   if (discharging && r.hoursLeft !== null) batLines.push(`вистачить ${hours(r.hoursLeft)}`);
   if (charging && r.hoursToFull !== null) batLines.push(`до повного ${hours(r.hoursToFull)}`);
 
@@ -146,7 +157,7 @@ export function flowModel(r) {
       grid: { lines: gridLines, dim: noGrid },
       sun: { lines: sunLines, dim: sunLines[0] === "немає" },
       inv: { lines: invLines, dim: false },
-      home: { lines: [r.homeKw === null ? DASH : kw(r.homeKw)], dim: false },
+      home: { lines: [r.homeKw === null ? DASH : power(r.homeKw)], dim: false },
       bat: { lines: batLines, dim: false },
     },
     wires,
