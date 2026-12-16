@@ -890,3 +890,22 @@ def test_the_shedding_scenarios_keep_the_grid_reading_period() -> None:
             "target": {"entity_id": knob},
             "data": {"value": "{{ period }}"},
         } in sequence
+
+
+def test_the_soft_overload_is_off_after_the_reset() -> None:
+    """DEV-025 part B: the reset turns the switch off; its scenarios turn it on."""
+    scripts = scenario_scripts(_Registry())
+    switch = {"entity_id": "switch.soft_overload"}
+    assert {"action": "switch.turn_off", "target": switch} in scripts["reset"][
+        "sequence"
+    ]
+    every_second = {
+        "action": "number.set_value",
+        "target": {"entity_id": "number.mock_grid_reading_period"},
+        "data": {"value": 1},
+    }
+    for name in ("soft_spike", "soft_over_110"):
+        sequence = scripts[name]["sequence"]
+        assert sequence[0] == {"action": "script.bestiarium_stand_reset"}
+        assert every_second in sequence
+        assert {"action": "switch.turn_on", "target": switch} in sequence
