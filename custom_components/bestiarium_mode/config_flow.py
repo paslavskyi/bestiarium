@@ -18,12 +18,16 @@ from .const import (
     CONF_AC_POWER_SENSOR,
     CONF_AC_POWER_TOLERANCE_SECONDS,
     CONF_AC_RED_ZONE_PERCENT,
+    CONF_AC_SOFT_OVERLOAD_MAX_SECONDS,
+    CONF_AC_SOFT_OVERLOAD_PERCENT,
     CONF_AC_YELLOW_ZONE_PERCENT,
     CONF_AC_ZONE_HYSTERESIS_PERCENT,
     DEFAULT_OVERLOAD_HOLD_SECONDS,
     DEFAULT_OVERLOAD_RECOVERY_SECONDS,
     DEFAULT_POWER_TOLERANCE_SECONDS,
     DEFAULT_RED_ZONE_PERCENT,
+    DEFAULT_SOFT_OVERLOAD_MAX_SECONDS,
+    DEFAULT_SOFT_OVERLOAD_PERCENT,
     DEFAULT_YELLOW_ZONE_PERCENT,
     DEFAULT_ZONE_HYSTERESIS_PERCENT,
     DOMAIN,
@@ -223,6 +227,12 @@ class BestiariumModeFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         default_hold = existing_limits.get(
             CONF_AC_OVERLOAD_HOLD_SECONDS, DEFAULT_OVERLOAD_HOLD_SECONDS
         )
+        default_soft = existing_limits.get(
+            CONF_AC_SOFT_OVERLOAD_PERCENT, DEFAULT_SOFT_OVERLOAD_PERCENT
+        )
+        default_soft_max = existing_limits.get(
+            CONF_AC_SOFT_OVERLOAD_MAX_SECONDS, DEFAULT_SOFT_OVERLOAD_MAX_SECONDS
+        )
 
         if user_input is not None:
             yellow = int(user_input[CONF_AC_YELLOW_ZONE_PERCENT])
@@ -250,6 +260,12 @@ class BestiariumModeFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                     ),
                     CONF_AC_OVERLOAD_HOLD_SECONDS: int(
                         user_input[CONF_AC_OVERLOAD_HOLD_SECONDS]
+                    ),
+                    CONF_AC_SOFT_OVERLOAD_PERCENT: int(
+                        user_input[CONF_AC_SOFT_OVERLOAD_PERCENT]
+                    ),
+                    CONF_AC_SOFT_OVERLOAD_MAX_SECONDS: int(
+                        user_input[CONF_AC_SOFT_OVERLOAD_MAX_SECONDS]
                     ),
                 }
                 return await self._async_step_options_list()
@@ -334,6 +350,29 @@ class BestiariumModeFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
                 ),
                 vol.Required(
                     CONF_AC_OVERLOAD_HOLD_SECONDS, default=default_hold
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=1,
+                        max=300,
+                        step=1,
+                        unit_of_measurement="s",
+                        mode=selector.NumberSelectorMode.BOX,
+                    ),
+                ),
+                # Above 100 %: at the limit itself the soft overload begins
+                vol.Required(
+                    CONF_AC_SOFT_OVERLOAD_PERCENT, default=default_soft
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=101,
+                        max=200,
+                        step=1,
+                        unit_of_measurement="%",
+                        mode=selector.NumberSelectorMode.BOX,
+                    ),
+                ),
+                vol.Required(
+                    CONF_AC_SOFT_OVERLOAD_MAX_SECONDS, default=default_soft_max
                 ): selector.NumberSelector(
                     selector.NumberSelectorConfig(
                         min=1,

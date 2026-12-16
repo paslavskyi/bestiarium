@@ -34,8 +34,10 @@ from .helpers import (
     is_allowed,
     load_and_red_threshold,
     meter_state,
+    mode_load_limits,
+    state_watts,
 )
-from .shedding import ShedStep, draws_power
+from .shedding import ShedStep, draws_power, to_cover
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -350,7 +352,7 @@ class Strategies:
 
     async def async_red(self) -> None:
         """
-        Execute red strategy: turn off lowest priority device that draws power.
+        Execute red strategy: turn off the lowest priority devices that draw power.
 
         First every device the mode says off (someone turned it on) is turned
         off at once; the queue goes on at the next step. While a device of the
@@ -359,7 +361,9 @@ class Strategies:
         devices that are off by mode do not hold the queue. Once it answered,
         the next one waits for a reading of the meter made after the answer,
         within the same limit (DEV-025). A deferred device is not a candidate,
-        nor one whose own sensor shows it idle.
+        nor one whose own sensor shows it idle. One device a step; while the
+        meter shows the limit or more (a soft overload), as many as cover the
+        excess.
         """
         now = dt_util.utcnow()
         candidates: list[tuple[int, ConfigEntry, DeviceControl]] = []
@@ -404,21 +408,43 @@ class Strategies:
             LOGGER.debug("Red strategy: No devices to turn off")
             return
 
-        # Turn off the lowest priority device
-        priority, entry, control = min(candidates, key=lambda x: x[0])
+        await self._async_red_step(self._red_picks(candidates), now)
+
+    async def _async_red_step(
+        self, picked: list[tuple[int, ConfigEntry, DeviceControl]], now: datetime
+    ) -> None:
+        """Turn the devices off; the next step waits for what they free to show."""
+        wait = max(control.settings.red_max_wait_seconds for *_, control in picked)
         self._red_step = (
-            ShedStep(self._hass, [entry], now),
-            now + timedelta(seconds=control.settings.red_max_wait_seconds),
+            ShedStep(self._hass, [entry for _priority, entry, _control in picked], now),
+            now + timedelta(seconds=wait),
         )
-        await self._async_strategy_command(
-            entry,
-            control,
-            Direction.TURN_OFF,
-            "red",
-            priority,
-            now,
-            step_s=RED_INTERVAL_SECONDS,
+        for priority, entry, control in picked:
+            await self._async_strategy_command(
+                entry,
+                control,
+                Direction.TURN_OFF,
+                "red",
+                priority,
+                now,
+                step_s=RED_INTERVAL_SECONDS,
+            )
+
+    def _red_picks(
+        self, candidates: list[tuple[int, ConfigEntry, DeviceControl]]
+    ) -> list[tuple[int, ConfigEntry, DeviceControl]]:
+        """Return the lowest priority device; at the limit, those covering it."""
+        limits = mode_load_limits(self._hass)
+        load = state_watts(meter_state(self._hass))
+        if limits is None or load is None or load < limits.limit_w:
+            return [min(candidates, key=lambda candidate: candidate[0])]
+        entries = to_cover(
+            self._hass,
+            self._power_memory,
+            [(priority, entry) for priority, entry, _control in candidates],
+            load - limits.limit_w + limits.margin_w,
         )
+        return [next(c for c in candidates if c[1] is entry) for entry in entries]
 
     def _red_awaits_reading(self, now: datetime) -> bool:
         """

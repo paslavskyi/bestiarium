@@ -12,6 +12,12 @@ from freezegun.api import FrozenDateTimeFactory
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 
+from custom_components.bestiarium_devices.const import (
+    EVENT_OVERLOAD_CLEARED,
+    EVENT_OVERLOAD_FIRST_QUEUE,
+    EVENT_OVERLOAD_SECOND_QUEUE,
+)
+
 from .conftest import FakeRelays
 from .control_home import Home
 
@@ -123,3 +129,76 @@ async def test_red_waits_for_a_reading_no_longer_than_its_hard_limit(
 
     await home.tick(5, step=5)
     assert home.commands(BOILER) == ["turn_off"]
+
+
+async def soft_overload(home: Home, load: str) -> None:
+    """Turn Bestiarium Mode's soft overload on and report the load."""
+    await home.hass.services.async_call(
+        "switch", "turn_on", {"entity_id": "switch.soft_overload"}, blocking=True
+    )
+    home.load(load)
+    await home.hass.async_block_till_done()
+
+
+async def test_at_the_limit_red_turns_off_what_covers_the_excess(home: Home) -> None:
+    """
+    A soft overload of 5300 W: 450 W to free (with the 150 W margin).
+
+    The two least important 300 W devices go in one step, the third stays.
+    """
+    await home.mode("4400")
+    await home.device(SOCKET, 1000, on=True, power="300")
+    await home.device(BOILER, 2000, on=True, power="300")
+    await home.device(KITCHEN, 3000, on=True, power="300")
+    await soft_overload(home, "5300")
+
+    await home.tick(5, step=5)
+
+    assert home.commands(SOCKET) == ["turn_off"]
+    assert home.commands(BOILER) == ["turn_off"]
+    assert home.commands(KITCHEN) == []
+
+
+async def test_after_a_covering_step_red_waits_for_a_reading(home: Home) -> None:
+    """The next step waits for a reading made after both relays answered."""
+    await home.mode("4400")
+    await home.device(SOCKET, 1000, on=True, power="300")
+    await home.device(BOILER, 2000, on=True, power="300")
+    await home.device(KITCHEN, 3000, on=True, power="300")
+    await soft_overload(home, "5300")
+
+    await home.tick(5, step=5)
+    await home.tick(10, step=5)
+    assert home.commands(KITCHEN) == []
+
+    home.load("4500")  # still red: the next step, one device below the limit
+    await home.tick(5, step=5)
+    assert home.commands(KITCHEN) == ["turn_off"]
+
+
+async def test_a_soft_overload_is_no_overload(home: Home) -> None:
+    """
+    Scenario 1: 5300 W from the boiler; one step turns it off, the idle socket stays.
+
+    No overload event: the zone is red, the overload shutdown never runs.
+    """
+    overload_events = []
+    for event_type in (
+        EVENT_OVERLOAD_FIRST_QUEUE,
+        EVENT_OVERLOAD_SECOND_QUEUE,
+        EVENT_OVERLOAD_CLEARED,
+    ):
+        home.hass.bus.async_listen(event_type, overload_events.append)
+    await home.mode("4200")
+    await home.device(SOCKET, 1000, on=True, power="0")
+    await home.device(BOILER, 2000, on=True, power="1100")
+    await soft_overload(home, "5300")
+
+    await home.tick(5, step=5)
+    assert home.commands(BOILER) == ["turn_off"]
+    home.load("4200")  # what the boiler drew is gone
+    await home.tick(30, step=5)
+
+    assert home.commands(SOCKET) == []
+    assert home.commands(BOILER) == ["turn_off"]
+    assert overload_events == []

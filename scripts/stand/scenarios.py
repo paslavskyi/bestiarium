@@ -112,6 +112,21 @@ def scenario_scripts(reg: Registry) -> dict[str, dict[str, Any]]:
             "data": {"option": name},
         }
 
+    def soft_overload(service: str) -> dict[str, Any]:
+        return {
+            "action": f"switch.{service}",
+            "target": {"entity_id": reg.entity_id("switch", MODE, "soft_overload")},
+        }
+
+    def soft_start() -> list[dict[str, Any]]:
+        return [
+            reset,
+            _grid_period(reg, 1),
+            soft_overload("turn_on"),
+            turn("turn_on", "boiler", "tuya_socket", "night_light"),
+            wait(2),
+        ]
+
     def turn(service: str, *mock_ids: str) -> dict[str, Any]:
         return {
             "action": f"switch.{service}",
@@ -321,6 +336,7 @@ def scenario_scripts(reg: Registry) -> dict[str, dict[str, Any]]:
                     "data": {"value": 2},
                 },
                 mode("Grid on"),
+                soft_overload("turn_off"),
                 cooker(400),
                 turn("turn_off", *(s for s in all_sockets if s not in always_on)),
                 turn("turn_on", *always_on),
@@ -614,6 +630,31 @@ def scenario_scripts(reg: Registry) -> dict[str, dict[str, Any]]:
                     wait(2),
                 ),
                 *grid_at(RED_W, 300),
+            ],
+        },
+        "soft_spike": {
+            "alias": "Стенд: м'яке перевантаження — червона кроками",
+            "icon": "mdi:flash-triangle-outline",
+            # DEV-025 part B, the grid read every 1 s: the switch on and the
+            # grid at 5300 W, over the limit but below the soft limit (5500 W):
+            # the red zone, not the overload; each step turns off the least
+            # important devices that cover 450 W (with the margin), on a
+            # reading made after their relays answered; the cooker is always
+            # on, so after 30 s at the limit or more it is an overload
+            "sequence": [
+                *soft_start(),
+                *grid_at(LOAD_LIMIT_W, 300),
+            ],
+        },
+        "soft_over_110": {
+            "alias": "Стенд: м'яке перевантаження — понад 110 %",
+            "icon": "mdi:flash-alert",
+            # DEV-025 part B, the grid read every 1 s: the switch on and the
+            # grid at 5600 W, over the soft limit (5500 W): an overload at once,
+            # its first queue and the second queue on fresh readings
+            "sequence": [
+                *soft_start(),
+                *grid_at(LOAD_LIMIT_W, 600),
             ],
         },
         "grid_no_data": {

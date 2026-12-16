@@ -38,7 +38,7 @@ from .helpers import (
     meter_state,
     mode_load_limits,
 )
-from .shedding import ShedStep, device_watts, draws_power, to_cover
+from .shedding import ShedStep, draws_power, to_cover
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
@@ -208,14 +208,10 @@ class OverloadShutdown:
             and draws_power(self._hass, entry)
         ]
         return to_cover(
-            candidates, load - limits.limit_w + limits.margin_w, self._power
-        )
-
-    def _power(self, entry: ConfigEntry) -> float:
-        """Return what the device draws now; its expected power without a reading."""
-        watts = device_watts(self._hass, entry)
-        return (
-            watts if watts is not None else self._power_memory.expected_power(entry)[0]
+            self._hass,
+            self._power_memory,
+            candidates,
+            load - limits.limit_w + limits.margin_w,
         )
 
     async def _turn_off(self, entries: list[ConfigEntry]) -> list[ConfigEntry]:

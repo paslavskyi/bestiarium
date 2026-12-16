@@ -134,6 +134,7 @@ def _dashboard(reg: Registry, scripts: list[str]) -> dict[str, Any]:
                 {"type": "heading", "heading": "Мережа і зони"},
                 *(_tile(entity_id) for entity_id in grid),
                 _tile(mode_select, features=[{"type": "select-options"}]),
+                _tile(reg.entity_id("switch", MODE, "soft_overload")),
                 *(_tile(entity_id) for entity_id in zones),
             ],
         },
