@@ -106,6 +106,9 @@
       }
     },
     "number": {
+      "grid_reading_period": {
+        "name": "Період показів"
+      },
       "mock_power": {
         "name": "Емуляція потужності"
       },

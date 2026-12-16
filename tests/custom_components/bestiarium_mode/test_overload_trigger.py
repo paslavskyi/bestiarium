@@ -18,11 +18,11 @@ from homeassistant.setup import async_setup_component
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.bestiarium_mode.const import (
-    ATTR_AWAITING_METER,
     DOMAIN,
     EVENT_LOAD_LIMIT_CHANGED,
     SERVICE_TRIGGER_OVERLOAD,
 )
+from custom_components.bestiarium_mode.contract import ATTR_AWAITING_METER
 from custom_components.bestiarium_mode.zones import Zone
 
 from .test_zones import Grid

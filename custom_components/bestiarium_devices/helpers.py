@@ -7,6 +7,14 @@ from typing import TYPE_CHECKING, Any
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import selector
 
+from custom_components.bestiarium_mode.contract import (
+    ATTR_RED_THRESHOLD,
+    MODE_SELECT_UNIQUE_ID,
+    ZONE_SENSOR_UNIQUE_ID,
+    LoadLimits,
+    load_limits,
+)
+
 from .const import (
     CLIMATE_TARGET_SWITCH,
     CONF_ALLOWED,
@@ -25,13 +33,7 @@ from .const import (
     LOAD_PRIORITY_DEFAULT,
     LOAD_PRIORITY_MAX,
     LOAD_PRIORITY_MIN,
-    MODE_AC_LOAD_LIMITS,
-    MODE_AC_POWER_SENSOR,
-    MODE_AWAITING_METER,
-    MODE_RED_THRESHOLD,
-    MODE_SELECT_UNIQUE_ID,
     UNIT_WATT,
-    ZONE_SENSOR_UNIQUE_ID,
 )
 
 if TYPE_CHECKING:
@@ -74,6 +76,20 @@ def state_watts(state: State | None) -> float | None:
         return None
 
 
+def mode_load_limits(hass: HomeAssistant) -> LoadLimits | None:
+    """Return the load limits of the bestiarium_mode entry; None without them."""
+    mode_entry = next(
+        iter(hass.config_entries.async_entries(DOMAIN_BESTIARIUM_MODE)), None
+    )
+    return load_limits(mode_entry) if mode_entry else None
+
+
+def meter_state(hass: HomeAssistant) -> State | None:
+    """Return the state of the power sensor bestiarium_mode watches."""
+    limits = mode_load_limits(hass)
+    return hass.states.get(limits.power_sensor) if limits else None
+
+
 def load_and_red_threshold(hass: HomeAssistant) -> tuple[float, float] | None:
     """
     Return the grid load and the red zone threshold, in W.
@@ -81,34 +97,17 @@ def load_and_red_threshold(hass: HomeAssistant) -> tuple[float, float] | None:
     The load is the power sensor bestiarium_mode watches; the threshold is the
     one its red zone sensor publishes. None if either cannot be read.
     """
-    mode_entry = next(
-        iter(hass.config_entries.async_entries(DOMAIN_BESTIARIUM_MODE)), None
-    )
-    power_sensor = (
-        (mode_entry.data.get(MODE_AC_LOAD_LIMITS) or {}).get(MODE_AC_POWER_SENSOR)
-        if mode_entry
-        else None
-    )
     red_sensor = mode_entity_id(
         hass, "binary_sensor", ZONE_SENSOR_UNIQUE_ID.format(zone="red")
     )
-    load = state_watts(hass.states.get(power_sensor) if power_sensor else None)
+    load = state_watts(meter_state(hass))
     red_state = hass.states.get(red_sensor) if red_sensor else None
     if load is None or red_state is None:
         return None
     try:
-        return load, float(red_state.attributes[MODE_RED_THRESHOLD])
+        return load, float(red_state.attributes[ATTR_RED_THRESHOLD])
     except (KeyError, TypeError, ValueError):
         return None
-
-
-def overload_awaits_meter(hass: HomeAssistant) -> bool:
-    """Return whether the action's overload still awaits the meter's answer."""
-    sensor = mode_entity_id(
-        hass, "binary_sensor", ZONE_SENSOR_UNIQUE_ID.format(zone="overload")
-    )
-    state = hass.states.get(sensor) if sensor else None
-    return state is not None and MODE_AWAITING_METER in state.attributes
 
 
 def validate_power_sensor(hass: HomeAssistant, entity_id: str) -> str | None:

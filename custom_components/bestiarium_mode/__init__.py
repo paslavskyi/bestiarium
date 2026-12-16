@@ -16,6 +16,7 @@ from homeassistant.helpers import entity_registry as er
 from .binary_sensor import ZONE_ICONS
 from .card import async_register_card
 from .const import DOMAIN, LOGGER
+from .contract import ZONE_SENSOR_UNIQUE_ID
 from .data import power_load_monitoring_configured
 from .repairs import async_watch_power_sensor
 from .services import async_register_services
@@ -75,7 +76,7 @@ def _remove_zone_sensors(hass: HomeAssistant) -> None:
     registry = er.async_get(hass)
     for zone in ZONE_ICONS:
         if entity_id := registry.async_get_entity_id(
-            Platform.BINARY_SENSOR, DOMAIN, f"power_load_{zone}"
+            Platform.BINARY_SENSOR, DOMAIN, ZONE_SENSOR_UNIQUE_ID.format(zone=zone)
         ):
             registry.async_remove(entity_id)
 

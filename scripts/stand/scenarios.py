@@ -27,6 +27,7 @@ from .layout import (
     AC_STANDBY_W,
     AC_THERMOSTAT,
     CALM_HOME_W,
+    LOAD_LIMIT_W,
     MODE,
     RED_W,
     SCRIPT_PREFIX,
@@ -301,6 +302,7 @@ def scenario_scripts(reg: Registry) -> dict[str, dict[str, Any]]:
                 },
                 *(profile(mock_id, FaultProfile.RELIABLE) for mock_id in all_sockets),
                 *(reading(device, ReadingProfile.RELIABLE) for device in readings),
+                _grid_period(reg, 0),
                 *(ac_power(ac, AC_STANDBY_W) for _, ac in air_conditioners),
                 {
                     "action": "switch.turn_off",
@@ -573,6 +575,47 @@ def scenario_scripts(reg: Registry) -> dict[str, dict[str, Any]]:
             "icon": "mdi:circle-slice-8",
             "sequence": grid_at(RED_W, 200),
         },
+        "spike_first_queue_enough": {
+            "alias": "Стенд: стрибок — першої черги досить",
+            "icon": "mdi:flash-alert-outline",
+            # DEV-025, scenario 7, on the grid period set before (15 s, then
+            # 1 s to compare): the boiler of the first queue on, the cooker
+            # takes the grid over the limit; the overload turns off the first
+            # queue and the next reading shows it was enough: cleared, the
+            # second queue (Tuya socket, night light) stays on
+            "sequence": [
+                *_keeping_the_period(
+                    reg,
+                    reset,
+                    turn("turn_on", "boiler", "tuya_socket", "night_light"),
+                    wait(2),
+                ),
+                *grid_at(LOAD_LIMIT_W, 600),
+            ],
+        },
+        "red_skips_idle": {
+            "alias": "Стенд: червона пропускає розетки, що не споживають",
+            "icon": "mdi:power-plug-outline",
+            # DEV-025, scenario 9, on the grid period set before: in the red
+            # zone the night light and the Tuya socket go off one per fresh
+            # reading; the commode and bedside sockets (8 W, below the 10 W
+            # idle power) stay on, though the always-on cooker keeps it red
+            "sequence": [
+                *_keeping_the_period(
+                    reg,
+                    reset,
+                    turn(
+                        "turn_on",
+                        "commode_socket",
+                        "bedside_socket",
+                        "night_light",
+                        "tuya_socket",
+                    ),
+                    wait(2),
+                ),
+                *grid_at(RED_W, 300),
+            ],
+        },
         "grid_no_data": {
             "alias": "Стенд: мережа без даних",
             "icon": "mdi:transmission-tower-off",
@@ -733,6 +776,37 @@ def _hisense_mode(climate: str, hvac_mode: str, **data: Any) -> dict[str, Any]:
         "target": {"entity_id": climate},
         "data": {**data, "hvac_mode": hvac_mode},
     }
+
+
+def _grid_period(reg: Registry, seconds: int | str) -> dict[str, Any]:
+    """Make the grid meter publish every change (0) or only every N s."""
+    return {
+        "action": "number.set_value",
+        "target": {"entity_id": _period_knob(reg)},
+        "data": {"value": seconds},
+    }
+
+
+def _period_knob(reg: Registry) -> str:
+    return reg.mock("number", f"mock_{MOCK_GRID.device_id}_reading_period")
+
+
+def _keeping_the_period(
+    reg: Registry, reset: dict[str, Any], *steps: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """
+    Reset, then run the steps on the grid period the tester set.
+
+    Setting it publishes the grid's true reading, so a cooker computed from it
+    right after is computed on a fresh reading.
+    """
+    knob = _period_knob(reg)
+    return [
+        {"variables": {"period": f"{{{{ states('{knob}') | int(0) }}}}"}},
+        reset,
+        *steps,
+        _grid_period(reg, "{{ period }}"),
+    ]
 
 
 def _hisense_reset(reg: Registry) -> list[dict[str, Any]]:

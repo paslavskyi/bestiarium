@@ -19,6 +19,7 @@ custom_components/bestiarium_mode/
 ├── __init__.py          # Entry setup/unload/reload; serves the power flow card
 ├── manifest.json        # Integration metadata
 ├── const.py             # Constants, config keys, defaults
+├── contract.py          # The names other integrations read here; load_limits()
 ├── data.py              # ConfigEntry type alias, power_load_monitoring_configured()
 ├── config_flow.py       # Multi-step config flow (user + reconfigure)
 ├── select.py            # BestiariumModeSelect entity
@@ -486,7 +487,10 @@ navigation_hint: дотик — екран «Живлення»
 The `bestiarium_devices` integration reads from `bestiarium_mode`:
 
 - **Mode selection**: Reads the mode select entity (found by unique_id `select`) to get the current operational mode. The devices integration config flow uses `get_bestiarium_modes()` to fetch available mode options and aborts with `"no_bestiarium_mode"` if the mode integration isn't configured.
-- **Power load zones**: Reads the 4 binary sensor entities to determine load zone status for device balancing decisions.
+- **Power load zones**: Reads the 4 binary sensor entities to determine load zone status for device balancing decisions, and their attributes `red_threshold` and `awaiting_meter`.
+- **Load limits** (DEV-025): the power sensor, the limit, the zones' margin and the overload hold of the entry, through `contract.load_limits(entry)`; the red zone and the overload's second queue read the meter's freshness (`last_reported`) and the excess over the limit.
+
+`contract.py` holds every name Devices reads here: the unique ids, the attributes, the keys of the load limits and their defaults (DR-091f3d3a). `const.py` re-exports them. Devices imports `custom_components.bestiarium_mode.contract` (Mode is in its `dependencies`); Climate keeps its own copies.
 
 ### Consumed by `bestiarium_climate`
 

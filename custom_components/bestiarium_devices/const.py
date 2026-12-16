@@ -6,13 +6,15 @@ from dataclasses import dataclass, field, fields
 from logging import Logger, getLogger
 from typing import TYPE_CHECKING, Any, Self, TypedDict
 
+from custom_components.bestiarium_mode import contract as mode_contract
+
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
 
 LOGGER: Logger = getLogger(__package__)
 
 DOMAIN = "bestiarium_devices"
-DOMAIN_BESTIARIUM_MODE = "bestiarium_mode"
+DOMAIN_BESTIARIUM_MODE = mode_contract.DOMAIN
 # One relay lives in one integration: a thermostat's switch is no device relay
 DOMAIN_BESTIARIUM_CLIMATE = "bestiarium_climate"
 CLIMATE_TARGET_SWITCH = "target_switch"
@@ -72,7 +74,8 @@ class ControlSettings:
     See docs/concepts/stability.md: attempts before a device that does not
     respond is deferred, how long; tolerance and hysteresis of problems;
     dropouts an hour that make a connection unstable; the adaptive wait for
-    a response and its hard limit in the red zone.
+    a response and its hard limit in the red zone; below what power the
+    device draws nothing, so turning it off frees nothing (DEV-025).
     """
 
     attempts: int = _setting(3, 1, 10)
@@ -83,6 +86,7 @@ class ControlSettings:
     default_response_seconds: int = _setting(15, 1, 120, advanced=True)
     response_margin: float = _setting(1.5, 1, 5, step=0.1, advanced=True)
     red_max_wait_seconds: int = _setting(30, 5, 120, advanced=True)
+    idle_power_w: int = _setting(10, 0, 500, advanced=True)
 
     @classmethod
     def of(cls, entry: ConfigEntry) -> Self:
@@ -119,17 +123,6 @@ DOMAIN_SENSOR = "sensor"
 DOMAIN_NUMBER = "number"
 DEVICE_CLASS_POWER = "power"
 UNIT_WATT = "W"
-
-# bestiarium_mode entities are found by unique_id: their entity_ids depend on
-# naming and can be renamed by the user.
-MODE_SELECT_UNIQUE_ID = "select"
-ZONE_SENSOR_UNIQUE_ID = "power_load_{zone}"
-
-# bestiarium_mode entry data and zone sensor attributes the balancer reads
-MODE_AC_LOAD_LIMITS = "ac_load_limits"
-MODE_AC_POWER_SENSOR = "ac_power_sensor"
-MODE_RED_THRESHOLD = "red_threshold"
-MODE_AWAITING_METER = "awaiting_meter"
 
 # Balancing strategy timing constants (in seconds)
 GREEN_INTERVAL_SECONDS = 60

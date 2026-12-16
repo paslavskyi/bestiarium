@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
+from datetime import timedelta
 from typing import TYPE_CHECKING
 
 from homeassistant.const import STATE_OFF, STATE_ON
@@ -11,27 +11,18 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
 
 from .const import (
-    CONF_OVERLOAD_FIRST_QUEUE,
     CONF_SWITCH_ENTITY_ID,
     DOMAIN,
     EVENT_DEVICE_TURNED_OFF,
     EVENT_DEVICE_TURNED_ON,
     EVENT_MODE_APPLIED,
-    EVENT_OVERLOAD_CLEARED,
-    EVENT_OVERLOAD_FIRST_QUEUE,
-    EVENT_OVERLOAD_SECOND_QUEUE,
     GREEN_INTERVAL_SECONDS,
     LOAD_PRIORITY_ALWAYS_ON,
     LOAD_PRIORITY_OFF,
     LOGGER,
-    OVERLOAD_METER_POLL_SECONDS,
-    OVERLOAD_WAIT_SECONDS,
     RED_INTERVAL_SECONDS,
     DeviceSwitchedData,
     ModeAppliedData,
-    OverloadClearedData,
-    OverloadFirstQueueData,
-    OverloadSecondQueueData,
 )
 from .control import DeviceControl, Direction
 from .helpers import (
@@ -42,11 +33,11 @@ from .helpers import (
     get_mode_state,
     is_allowed,
     load_and_red_threshold,
-    overload_awaits_meter,
+    meter_state,
 )
+from .shedding import ShedStep, draws_power
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
     from datetime import datetime
 
     from homeassistant.config_entries import ConfigEntry
@@ -63,16 +54,15 @@ class Strategies:
         hass: HomeAssistant,
         controls: dict[str, DeviceControl],
         power_memory: PowerMemory,
-        overload_cleared: Callable[[], bool],
     ) -> None:
         """Command the devices that have a control (the ones set up)."""
         self._hass = hass
         self._controls = controls
         self._power_memory = power_memory
-        self._overload_cleared = overload_cleared
-        self._overload_running = False
+        # The red zone's last step and until when it may wait for a reading
+        self._red_step: tuple[ShedStep, datetime] | None = None
 
-    def _devices(self) -> list[tuple[ConfigEntry, DeviceControl, State | None]]:
+    def devices(self) -> list[tuple[ConfigEntry, DeviceControl, State | None]]:
         """
         Return the devices set up, with their relay's state, in entry order.
 
@@ -87,7 +77,7 @@ class Strategies:
             if (control := self._controls.get(entry.entry_id))
         ]
 
-    async def _async_command(self, entry: ConfigEntry, direction: Direction) -> bool:
+    async def async_command(self, entry: ConfigEntry, direction: Direction) -> bool:
         """
         Send a device's relay a command; return whether HA accepted it.
 
@@ -151,7 +141,7 @@ class Strategies:
             priority,
         )
         control.command_sent(direction, now, step_s=step_s, red=strategy == "red")
-        if await self._async_command(entry, direction):
+        if await self.async_command(entry, direction):
             self._fire_switched(entry, direction, strategy, priority)
 
     async def async_apply_mode(
@@ -177,7 +167,7 @@ class Strategies:
         devices_turned_on: list[str] = []
         now = dt_util.utcnow()
 
-        for entry, control, state in self._devices():
+        for entry, control, state in self.devices():
             if only is not None and entry.entry_id != only:
                 continue
             device_id = get_device_id_from_entry(entry)
@@ -200,7 +190,7 @@ class Strategies:
                     control.command_sent(
                         Direction.TURN_OFF, now, step_s=RED_INTERVAL_SECONDS, red=False
                     )
-                if (maybe_on or not restart) and await self._async_command(
+                if (maybe_on or not restart) and await self.async_command(
                     entry, Direction.TURN_OFF
                 ):
                     devices_turned_off.append(device_id)
@@ -210,7 +200,7 @@ class Strategies:
                     device_name,
                     device_id,
                 )
-                if (not is_on or not restart) and await self._async_command(
+                if (not is_on or not restart) and await self.async_command(
                     entry, Direction.TURN_ON
                 ):
                     devices_turned_on.append(device_id)
@@ -237,7 +227,7 @@ class Strategies:
         """
         now = dt_util.utcnow()
         open_duty = False
-        for entry, control, _state in self._devices():
+        for entry, control, _state in self.devices():
             if not control.mode_off:
                 continue
             if get_current_priority(self._hass, entry) != LOAD_PRIORITY_OFF:
@@ -252,7 +242,7 @@ class Strategies:
                 control.command_sent(
                     Direction.TURN_OFF, now, step_s=RED_INTERVAL_SECONDS, red=False
                 )
-                await self._async_command(entry, Direction.TURN_OFF)
+                await self.async_command(entry, Direction.TURN_OFF)
         return open_duty
 
     def _fits(self, entry: ConfigEntry) -> bool:
@@ -324,7 +314,7 @@ class Strategies:
         now = dt_util.utcnow()
         candidates: list[tuple[int, ConfigEntry, DeviceControl]] = []
 
-        for entry, control, state in self._devices():
+        for entry, control, state in self.devices():
             if state is None or state.state != STATE_OFF:
                 continue
             priority = get_current_priority(self._hass, entry)
@@ -360,21 +350,23 @@ class Strategies:
 
     async def async_red(self) -> None:
         """
-        Execute red strategy: turn off lowest priority device that is ON.
+        Execute red strategy: turn off lowest priority device that draws power.
 
         First every device the mode says off (someone turned it on) is turned
         off at once; the queue goes on at the next step. While a device of the
         queue may still answer its turn-off command (its response time, at
         most the red zone's limit), no other device is turned off; the
-        devices that are off by mode do not hold the queue. A deferred device
-        is not a candidate.
+        devices that are off by mode do not hold the queue. Once it answered,
+        the next one waits for a reading of the meter made after the answer,
+        within the same limit (DEV-025). A deferred device is not a candidate,
+        nor one whose own sensor shows it idle.
         """
         now = dt_util.utcnow()
         candidates: list[tuple[int, ConfigEntry, DeviceControl]] = []
         off_by_mode: list[tuple[int, ConfigEntry, DeviceControl]] = []
         waiting = False
 
-        for entry, control, state in self._devices():
+        for entry, control, state in self.devices():
             priority = get_current_priority(self._hass, entry)
             if priority != LOAD_PRIORITY_OFF:
                 waiting = waiting or control.waiting(Direction.TURN_OFF, now)
@@ -385,8 +377,10 @@ class Strategies:
                 continue
             if not control.may_command(Direction.TURN_OFF, now):
                 continue
-            queue = off_by_mode if priority == LOAD_PRIORITY_OFF else candidates
-            queue.append((priority, entry, control))
+            if priority == LOAD_PRIORITY_OFF:
+                off_by_mode.append((priority, entry, control))
+            elif draws_power(self._hass, entry):
+                candidates.append((priority, entry, control))
 
         if off_by_mode:
             for priority, entry, control in off_by_mode:
@@ -402,8 +396,8 @@ class Strategies:
                     step_s=RED_INTERVAL_SECONDS,
                 )
             return
-        if waiting:
-            LOGGER.debug("Red strategy: waiting for a device to turn off")
+        if waiting or self._red_awaits_reading(now):
+            LOGGER.debug("Red strategy: waiting for the last step to show")
             return
 
         if not candidates:
@@ -412,6 +406,10 @@ class Strategies:
 
         # Turn off the lowest priority device
         priority, entry, control = min(candidates, key=lambda x: x[0])
+        self._red_step = (
+            ShedStep(self._hass, [entry], now),
+            now + timedelta(seconds=control.settings.red_max_wait_seconds),
+        )
         await self._async_strategy_command(
             entry,
             control,
@@ -422,105 +420,18 @@ class Strategies:
             step_s=RED_INTERVAL_SECONDS,
         )
 
-    async def _turn_off_devices(self, entries: list[ConfigEntry]) -> int:
+    def _red_awaits_reading(self, now: datetime) -> bool:
         """
-        Turn off switches for the given config entries. Returns count turned off.
+        Return whether the red zone's last step waits for a fresh reading.
 
-        An emergency: every device gets the command, a deferred one too,
-        without waiting for the answer or counting attempts.
+        Only once its relay has answered (until then the device's control
+        waits), and no longer than the red zone's limit from the command.
         """
-        count = 0
-        for entry in entries:
-            LOGGER.info(
-                "OVERLOAD: Turning off device %s (%s)",
-                get_device_name_from_entry(entry),
-                get_device_id_from_entry(entry),
-            )
-            if await self._async_command(entry, Direction.TURN_OFF):
-                count += 1
-        return count
-
-    async def async_overload(self) -> None:
-        """
-        Run the two-step shutdown, one at a time.
-
-        An overload that comes back during a shutdown is left to it: its second
-        queue is still to be decided.
-        """
-        if self._overload_running:
-            LOGGER.debug("OVERLOAD: The shutdown is already running")
-            return
-        self._overload_running = True
-        try:
-            await self._async_two_step_shutdown()
-        finally:
-            self._overload_running = False
-
-    async def _async_two_step_shutdown(self) -> None:
-        LOGGER.warning("OVERLOAD: Executing two-step emergency shutdown")
-        entries = [entry for entry, _control, _state in self._devices()]
-
-        first_queue = [e for e in entries if e.data.get(CONF_OVERLOAD_FIRST_QUEUE)]
-        second_queue = [e for e in entries if not e.data.get(CONF_OVERLOAD_FIRST_QUEUE)]
-
-        if not first_queue:
-            # Backward compat: no first-queue devices → turn off all immediately
-            n = await self._turn_off_devices(entries)
-            LOGGER.warning(
-                "OVERLOAD: No first-queue devices; turned off all %d devices",
-                n,
-            )
-            return
-
-        n1 = await self._turn_off_devices(first_queue)
-        LOGGER.warning("OVERLOAD: First queue shutdown complete - %d devices off", n1)
-
-        overload_cleared = self._overload_cleared()
-        self._hass.bus.async_fire(
-            EVENT_OVERLOAD_FIRST_QUEUE,
-            OverloadFirstQueueData(
-                devices_turned_off=n1,
-                device_ids=[get_device_id_from_entry(e) for e in first_queue],
-                device_names=[get_device_name_from_entry(e) for e in first_queue],
-                overload_cleared=overload_cleared,
-            ),
-        )
-
-        if overload_cleared:
-            LOGGER.info(
-                "OVERLOAD: Overload cleared after first queue; skipping second queue"
-            )
-            self._hass.bus.async_fire(
-                EVENT_OVERLOAD_CLEARED,
-                OverloadClearedData(cleared_after="first_queue", first_queue_count=n1),
-            )
-            return
-
-        await asyncio.sleep(OVERLOAD_WAIT_SECONDS)
-        # A look, not a listener: the sensor may be renamed or go during the wait
-        while overload_awaits_meter(self._hass):  # noqa: ASYNC110
-            await asyncio.sleep(OVERLOAD_METER_POLL_SECONDS)
-
-        if self._overload_cleared():
-            LOGGER.info("OVERLOAD: Overload cleared during wait; skipping second queue")
-            self._hass.bus.async_fire(
-                EVENT_OVERLOAD_CLEARED,
-                OverloadClearedData(cleared_after="wait_period", first_queue_count=n1),
-            )
-            return
-
-        n2 = await self._turn_off_devices(second_queue)
-        LOGGER.warning(
-            "OVERLOAD: Two-step shutdown complete - first=%d second=%d",
-            n1,
-            n2,
-        )
-        self._hass.bus.async_fire(
-            EVENT_OVERLOAD_SECOND_QUEUE,
-            OverloadSecondQueueData(
-                first_queue_count=n1,
-                second_queue_count=n2,
-                device_ids=[get_device_id_from_entry(e) for e in second_queue],
-                device_names=[get_device_name_from_entry(e) for e in second_queue],
-            ),
+        if self._red_step is None:
+            return False
+        step, wait_until = self._red_step
+        return (
+            now < wait_until
+            and step.answered()
+            and step.reading_after(meter_state(self._hass)) is None
         )

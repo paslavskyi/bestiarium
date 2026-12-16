@@ -59,7 +59,7 @@ class Home:
         priority: int,
         *,
         on: bool = False,
-        power: str = "0",
+        power: str = "100",
         priorities: dict[str, int] | None = None,
         options: dict[str, Any] | None = None,
     ) -> MockConfigEntry:

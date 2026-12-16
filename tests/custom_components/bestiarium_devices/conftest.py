@@ -21,6 +21,7 @@ from custom_components.bestiarium_devices.control import (
     DeviceControl,
     async_get_response_memory,
 )
+from custom_components.bestiarium_devices.overload import OverloadShutdown
 from custom_components.bestiarium_devices.power_memory import async_get_power_memory
 from custom_components.bestiarium_devices.strategies import Strategies
 from custom_components.bestiarium_devices.zones import ZoneWatcher
@@ -37,18 +38,19 @@ async def started_coordinator(hass: HomeAssistant) -> BalancingCoordinator:
     return coordinator
 
 
-async def device_strategies(hass: HomeAssistant) -> Strategies:
-    """Return the strategies over every device entry, with no balancer running."""
+async def device_overload(hass: HomeAssistant) -> OverloadShutdown:
+    """Return the overload shutdown over every device entry, with no balancer."""
     memory = await async_get_response_memory(hass)
     controls = {
         entry.entry_id: DeviceControl(hass, entry, memory)
         for entry in hass.config_entries.async_entries(DOMAIN)
     }
-    return Strategies(
+    power_memory = await async_get_power_memory(hass)
+    return OverloadShutdown(
         hass,
-        controls,
-        await async_get_power_memory(hass),
-        ZoneWatcher(hass, lambda: None).overload_cleared,
+        Strategies(hass, controls, power_memory),
+        power_memory,
+        ZoneWatcher(hass, lambda: None),
     )
 
 

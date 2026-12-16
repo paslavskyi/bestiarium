@@ -12,7 +12,12 @@ from homeassistant.helpers.event import (
     async_track_state_change_event,
 )
 
-from .const import LOGGER, ZONE_SENSOR_UNIQUE_ID
+from custom_components.bestiarium_mode.contract import (
+    ATTR_AWAITING_METER,
+    ZONE_SENSOR_UNIQUE_ID,
+)
+
+from .const import LOGGER
 from .helpers import mode_entity_id
 
 if TYPE_CHECKING:
@@ -78,6 +83,11 @@ class ZoneWatcher:
         """
         state = self._state(ActiveZone.OVERLOAD)
         return state is not None and state.state == STATE_OFF
+
+    def overload_awaits_meter(self) -> bool:
+        """Return whether the action's overload still awaits the meter's answer."""
+        state = self._state(ActiveZone.OVERLOAD)
+        return state is not None and ATTR_AWAITING_METER in state.attributes
 
     def follow(self) -> None:
         """

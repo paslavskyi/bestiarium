@@ -55,3 +55,50 @@ async def test_grid_sees_a_stuck_socket(
 
     assert hass.states.get(entity_id("switch", "mock_boiler")).state == STATE_OFF
     assert _grid(hass, entity_id) >= 2000 + GRID_RANDOM_MIN_W
+
+
+async def test_the_grid_reading_period_publishes_only_on_its_ticks(
+    hass: HomeAssistant,
+    stand: MockDevicesCoordinator,  # noqa: ARG001
+    entity_id: EntityId,
+    advance: Callable,
+) -> None:
+    """At 15 s the grid shows a change only on its tick, an unchanged one too."""
+    await hass.services.async_call(
+        "number",
+        "set_value",
+        {"entity_id": entity_id("number", "mock_grid_reading_period"), "value": 15},
+        blocking=True,
+    )
+    before = hass.states.get(entity_id("sensor", "mock_grid_power"))
+
+    await _switch(hass, entity_id, "boiler")
+    await advance(10)
+    assert hass.states.get(entity_id("sensor", "mock_grid_power")) == before
+
+    await advance(5)
+    after = hass.states.get(entity_id("sensor", "mock_grid_power"))
+    assert float(after.state) >= 2000 + GRID_RANDOM_MIN_W
+    assert after.last_reported > before.last_reported
+
+    await advance(15)
+    assert (
+        hass.states.get(entity_id("sensor", "mock_grid_power")).last_reported
+        > after.last_reported
+    )
+
+
+async def test_without_a_reading_period_the_grid_shows_a_change_at_once(
+    hass: HomeAssistant,
+    stand: MockDevicesCoordinator,  # noqa: ARG001
+    entity_id: EntityId,
+    advance: Callable,
+) -> None:
+    """The default 0: every change is published as it happens."""
+    period = hass.states.get(entity_id("number", "mock_grid_reading_period"))
+    assert float(period.state) == 0
+
+    await _switch(hass, entity_id, "boiler")
+    await advance(1)
+
+    assert _grid(hass, entity_id) >= 2000 + GRID_RANDOM_MIN_W

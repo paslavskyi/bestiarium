@@ -298,12 +298,14 @@
             "data": {
               "default_response_seconds": "Response time of a new device, seconds",
               "response_margin": "Margin over the response time",
-              "red_max_wait_seconds": "Longest wait in the red zone, seconds"
+              "red_max_wait_seconds": "Longest wait in the red zone, seconds",
+              "idle_power_w": "Idle power, W"
             },
             "data_description": {
               "default_response_seconds": "Used until the device has answered commands; then its own response time counts",
               "response_margin": "An attempt fails only after the device's longest response time times this",
-              "red_max_wait_seconds": "In the red zone the balancer waits for a device at most this long before it turns off the next one"
+              "red_max_wait_seconds": "In the red zone the balancer waits for a device at most this long before it turns off the next one",
+              "idle_power_w": "Below this the device draws nothing: the red zone and the overload's second queue skip it, turning it off frees nothing"
             }
           }
         }

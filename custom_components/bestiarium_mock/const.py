@@ -15,6 +15,9 @@ GRID_MAX_POWER_W = 5000
 GRID_RANDOM_MIN_W = 40
 GRID_RANDOM_MAX_W = 100
 GRID_UPDATE_INTERVAL_SECONDS = 5
+# The grid meter's reading period, s: 0 publishes every change at once; N > 0
+# publishes only every N s, the same value too, as a polled meter (DEV-025)
+GRID_READING_PERIOD_MAX_SECONDS = 60
 
 
 class FaultProfile(StrEnum):
