@@ -157,8 +157,13 @@ unknown unless the flow charges, else the missing charge of 10 kWh at the
 flow, in half hours. Nothing follows from the relays: the scenarios set
 them together. The home's own power on the stand is the grid's below.
 
-Grid: `sensor` "Grid Power" (`mock_grid_power`) and `select` "Fault profile"
-(`mock_grid_reading_profile`, `config`).
+Grid: `sensor` "Grid Power" (`mock_grid_power`), `select` "Fault profile"
+(`mock_grid_reading_profile`, `config`) and `number` "Reading period"
+(`mock_grid_reading_period`, `config`, 0–60 s, default 0, restored; DEV-025).
+At 0 the grid publishes every change at once, and its background every 5 s,
+as before. At N > 0 it publishes only every N s, the same value too (HA sees
+`state_reported`): a polled meter, such as the home's 15 s one. Setting it
+publishes the current reading at once. The reset sets it to 0.
 
 ### The IR air conditioners (DEV-012, DEV-013)
 
@@ -300,7 +305,7 @@ and fails if HA did not load them.
 
    | Script | What it sets up |
    |---|---|
-   | `reset` | every profile Reliable (sockets, thermometers, grid), thermostats off, mode "Grid on", cooker at 400 W; every socket off except the "always on" cooker and fridge, which stay on (the balancer would turn them on first anyway); the stand's loads allowed again (explicitly: a restart of HA in between changes nothing), the air conditioners' power sockets ("Allowed", the AC thermostat's too) on again, the rooms at 20 °C; each Hisense off, then its display on (assumed only, no frame) and its knobs off; "Auto mode" "Heat", "Sensor offset" 0 |
+   | `reset` | every profile Reliable (sockets, thermometers, grid), the grid's reading period 0, thermostats off, mode "Grid on", cooker at 400 W; every socket off except the "always on" cooker and fridge, which stay on (the balancer would turn them on first anyway); the stand's loads allowed again (explicitly: a restart of HA in between changes nothing), the air conditioners' power sockets ("Allowed", the AC thermostat's too) on again, the rooms at 20 °C; each Hisense off, then its display on (assumed only, no frame) and its knobs off; "Auto mode" "Heat", "Sensor offset" 0 |
    | `night_case` | reset; the commode socket "Stuck state" and switched on (HA still shows off); green zone |
    | `red_zone_dead_socket` | reset; dead socket, night light and slow cloud socket on; then the dead socket stops answering, the cooker at 3100 W pushes the grid into the red zone |
    | `slow_cloud` | reset; commode, bedside and boiler on; the slow cloud socket off with profile "Slow cloud"; green zone |
@@ -317,6 +322,8 @@ and fails if HA did not load them.
    | `climate_bypass_on_pause` | reset; the IR of AC 1 lost, capacity 1, only AC 1 wants heat (the other rooms at 30 °C, so no rotation takes it out): after 2 attempts "Not responding" (the script waits for it, 5 minutes at most, else stops); then a person turns it on with the remote (its power at 1200 W): it is turned off stepwise all the same, the deferral not lengthened |
    | `climate_red_entry` | reset (the thermostats off); the cooker pushes the grid 300 W into red for a minute (always on: the devices' red strategy never turns it off; up to 5500 W since DEV-010, 4200 W did not reach red from the reset), then back to 400 W: each air conditioner's IR "off" runs once (its script in the logbook), not every 5 s; no control state changes |
    | `thermostats_no_temperature` | reset; the stand's loads not allowed; AC 2's room at 15 °C, the others at 21 °C, all heat to 25 °C, so AC 2 starts first; 90 s later thermometer 2 "No data": after a minute AC 2 is off, its thermostat unavailable, "No temperature data" |
+   | `spike_first_queue_enough` | DEV-025, scenario 7, on the grid's reading period set before the run (kept over the reset): the boiler (first queue), the Tuya socket and the night light on; the cooker takes the grid 600 W over the limit. The overload turns off the first queue at once; the next reading shows ~3600 W: `cleared` (`wait_period`), the Tuya socket and night light stay on. At 15 s the cleared comes on the reading after the first queue (up to 15 s), at 1 s on the 5th second |
+   | `red_skips_idle` | DEV-025, scenario 9, on the grid's reading period set before the run: the commode and bedside sockets (8 W, below the 10 W idle power), the night light and the Tuya socket on; the cooker takes the grid 300 W into red. The night light, then the Tuya socket go off, one per fresh reading (at 15 s about one per reading, at 1 s one per 5 s step); the 8 W sockets stay on though the always-on cooker keeps the zone red |
    | `grid_no_data` | reset; the grid "No data": after a minute the zones are unavailable (no data) |
    | `mode_after_restart` | reset; "Night"; then the Tuya socket on, as a person would: restart HA, and the mode turns it off again with `mode_applied` `reason: restart` |
    | `unstable_tuya` | reset; the Tuya socket "Unstable" and on |

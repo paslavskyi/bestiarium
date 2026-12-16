@@ -74,6 +74,8 @@ class MockDevicesCoordinator:
 
         # Grid state
         self._grid_random_power: float = 0
+        self.grid_reading_period = 0
+        self._unsub_grid_reading: callable | None = None
         self._unsub_timer: callable | None = None
         self._unsub_rooms: callable | None = None
 
@@ -129,10 +131,33 @@ class MockDevicesCoordinator:
             reading.stop()
         for unsub in self._unsub_sockets:
             unsub()
-        for unsub in (self._unsub_timer, self._unsub_rooms):
+        for unsub in (self._unsub_timer, self._unsub_rooms, self._unsub_grid_reading):
             if unsub:
                 unsub()
-        self._unsub_timer = self._unsub_rooms = None
+        self._unsub_timer = self._unsub_rooms = self._unsub_grid_reading = None
+
+    @callback
+    def set_grid_reading_period(self, seconds: float) -> None:
+        """Publish the grid's reading every change (0) or only every N s."""
+        if self._unsub_grid_reading:
+            self._unsub_grid_reading()
+            self._unsub_grid_reading = None
+        self.grid_reading_period = int(seconds)
+        if self.grid_reading_period:
+            self._unsub_grid_reading = async_track_time_interval(
+                self.hass,
+                self._async_read_grid,
+                timedelta(seconds=self.grid_reading_period),
+            )
+        self._read_grid()
+
+    @callback
+    def _async_read_grid(self, _now: datetime) -> None:
+        self._read_grid()
+
+    def _read_grid(self) -> None:
+        if self._grid_power_sensor and self._grid_power_sensor.hass:
+            self._grid_power_sensor.async_write_ha_state()
 
     @callback
     def notify_temperature_number_changed(self, device_id: str) -> None:
@@ -179,7 +204,9 @@ class MockDevicesCoordinator:
         # Add random background power
         total_power = total_device_power + self._grid_random_power
 
-        self._grid_power_sensor.set_power(total_power)
+        self._grid_power_sensor.set_power(
+            total_power, publish=not self.grid_reading_period
+        )
 
     @callback
     def _async_update_grid_periodic(self, now: datetime) -> None:  # noqa: ARG002

@@ -867,3 +867,26 @@ def test_the_stand_dashboard_has_the_power_flow_card() -> None:
     assert set(card["entities"]) == set(
         re.findall(r'^\s+(\w+): "', defaults, re.MULTILINE)
     )
+
+
+def test_the_shedding_scenarios_keep_the_grid_reading_period() -> None:
+    """DEV-025: the reset sets the period to 0; the two scenarios keep the tester's."""
+    scripts = scenario_scripts(_Registry())
+    knob = "number.mock_grid_reading_period"
+    to_zero = {
+        "action": "number.set_value",
+        "target": {"entity_id": knob},
+        "data": {"value": 0},
+    }
+    assert to_zero in scripts["reset"]["sequence"]
+    for name in ("spike_first_queue_enough", "red_skips_idle"):
+        sequence = scripts[name]["sequence"]
+        assert sequence[0] == {
+            "variables": {"period": f"{{{{ states('{knob}') | int(0) }}}}"}
+        }
+        assert sequence[1] == {"action": "script.bestiarium_stand_reset"}
+        assert {
+            "action": "number.set_value",
+            "target": {"entity_id": knob},
+            "data": {"value": "{{ period }}"},
+        } in sequence

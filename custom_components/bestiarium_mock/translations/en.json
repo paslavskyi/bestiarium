@@ -106,6 +106,9 @@
       }
     },
     "number": {
+      "grid_reading_period": {
+        "name": "Reading period"
+      },
       "mock_power": {
         "name": "Mock Power"
       },

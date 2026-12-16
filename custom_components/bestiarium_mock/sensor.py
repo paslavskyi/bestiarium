@@ -94,6 +94,7 @@ class MockGridPowerSensor(SensorEntity):
 
     _attr_has_entity_name = True
     _attr_translation_key = "grid_power"
+    _attr_should_poll = False  # the coordinator, or the reading period, writes it
     _attr_device_class = SensorDeviceClass.POWER
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_native_unit_of_measurement = UnitOfPower.WATT
@@ -130,10 +131,11 @@ class MockGridPowerSensor(SensorEntity):
         """Follow the reading's profile."""
         self.async_on_remove(self._reading.add_listener(self.async_write_ha_state))
 
-    def set_power(self, power: float) -> None:
-        """Set the power value (called by coordinator)."""
+    def set_power(self, power: float, *, publish: bool) -> None:
+        """Set the power; publish it now, or let the meter's period do it."""
         self._power = power
-        self.async_write_ha_state()
+        if publish:
+            self.async_write_ha_state()
 
 
 class MockThermometerTemperatureSensor(SensorEntity):
