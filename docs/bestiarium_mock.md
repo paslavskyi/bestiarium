@@ -358,8 +358,8 @@ and fails if HA did not load them.
 
 5. Writes the dashboard "Стенд Bestiarium" (`/bestiarium-stand`): first the
    power flow card on the home power (its home's power the stand's grid,
-   a tap back to the stand) with its knobs; grid, mode
-   and zones; a section "Термостат кондиціонера" (the thermostat, "Auto mode",
+   a tap back to the stand) with its knobs; grid, mode, the switch
+   "Soft overload" and zones; a section "Термостат кондиціонера" (the thermostat, "Auto mode",
    its control state, room 6, the power, the knobs "Ignores off", "IR lost",
    "Sensor offset", "Remote: off"); a section per Hisense (its climate,
    display, state, last frame, emitter and power); the scenario buttons; a section per socket
