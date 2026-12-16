@@ -175,6 +175,32 @@ async def test_the_action_makes_a_soft_overload_hard(
     assert grid.zone is Zone.OVERLOAD
 
 
+async def test_the_hold_is_the_same_with_the_switch_on(
+    hass: HomeAssistant, grid: Grid
+) -> None:
+    """
+    Scenario 5: the rows of DEV-017 as without the switch.
+
+    The action at 1000 W holds the overload against the meter; a reading at
+    the limit ends the hold and the zone stays an overload, not red; below
+    the limit minus the margin it falls by the usual rules.
+    """
+    await soft(hass, grid, "1000")
+    await hass.services.async_call(
+        DOMAIN, SERVICE_TRIGGER_OVERLOAD, {"source": "the relay"}, blocking=True
+    )
+    await hass.async_block_till_done()
+    assert grid.zone is Zone.OVERLOAD
+    assert grid.entry.runtime_data.awaiting_meter
+    await grid.load("4000")
+    assert grid.zone is Zone.OVERLOAD
+    await grid.load("5200")
+    assert grid.zone is Zone.OVERLOAD
+    assert not grid.entry.runtime_data.awaiting_meter
+    await grid.load("4000")
+    assert grid.zone is Zone.YELLOW
+
+
 async def test_off_during_the_episode_an_overload_at_once(
     hass: HomeAssistant, grid: Grid
 ) -> None:
