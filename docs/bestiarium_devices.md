@@ -418,11 +418,11 @@ Checked only where the balancer turns a device on by itself: the green strategy 
 
 - **Trigger**: Periodic, every 5 seconds. Also runs once immediately on entering red zone.
 - **First**: every ON device whose priority in the current mode is `0` (off by mode, someone turned it on) gets its turn-off **at once**, in the same step, and the mode's duty: it is repeated after the red zone too, and out of attempts it is "Does not turn off by mode"; the queue goes on at the next step
-- **Action**: Turn OFF the **lowest-priority ON device that draws power** (one device per cycle)
+- **Action**: Turn OFF the **lowest-priority ON device that draws power** (one device per cycle). While the meter shows the limit or more — a soft overload of `bestiarium_mode` (DEV-025 part B) — the least important devices that draw power, as many as cover `load − limit + margin` (as the second queue: a device's own reading, or its expected power), in one step
 - **Skips**: Devices already OFF, devices with priority `9999` (ALWAYS_ON), deferred devices, and devices that draw nothing (DEV-025): a device whose own power sensor shows less than its `idle_power_w` (10 W) frees nothing when turned off. A device whose sensor shows no number (unavailable, missing) is taken to draw. A device just turned on may still show 0 W on a slow sensor: it is skipped as idle and the next one goes, which frees power as well (accepted)
 - **Sorting**: Candidates sorted by priority ascending
 - **Waiting**: while a device of the queue may still answer its turn-off command (its response time, at most `red_max_wait_seconds` for the whole series), the red strategy turns off no other device. Then it defers that device and turns off the next one in the same step. Devices off by mode do not hold the queue
-- **Fresh reading** (DEV-025): once the device it turned off has answered, the next step waits for a reading of the grid meter made after that answer (the meter state's `last_reported`: a reading with the same value counts). A reading made before it does not yet see what was turned off (RISK-037). The wait is no longer than `red_max_wait_seconds` from the command. The pace stays the 5 s step: on a meter that reports every 15 s the next device goes on the first step after its reading
+- **Fresh reading** (DEV-025): once the devices it turned off have answered, the next step waits for a reading of the grid meter made after that answer (the meter state's `last_reported`: a reading with the same value counts). A reading made before it does not yet see what was turned off (RISK-037). The wait is no longer than `red_max_wait_seconds` from the command. The pace stays the 5 s step: on a meter that reports every 15 s the next device goes on the first step after its reading
 
 #### The second queue of an overload
 
@@ -434,6 +434,10 @@ The second queue goes step by step (DEV-025, `overload.py`). The shutdown looks 
 4. A **fresh reading**, made after every relay of the last step answered `off` (or went unavailable), takes a **step**: the second-queue devices whose relay is on and that draw power (as the red zone, `idle_power_w`), least important first, as many as cover `load − limit + margin`, at least one. A device's power is its own sensor's reading, or its expected power without one; if that was too little, the next fresh reading takes another step. ALWAYS_ON devices are not protected here: 9999 puts them last.
 5. Otherwise it waits.
 6. At the end of the hold (`ac_overload_hold_seconds` of the Mode entry, 30 s, counted in the shutdown's own seconds) whatever is left of the second queue goes off, with no look at the relays: a meter that never showed the overload gone, a relay that never answered.
+
+The hold is the second queue's **time budget** too: one setting for both. Raised to 90 s, it lets a hard overload last up to 90 s on an inverter that may carry it for about a minute. The budget is counted in the loop's one-second steps, not by the clock, so the commands of the first queue (a fraction of a second a device) make it slightly longer than the Mode hold.
+
+**A first-queue relay that never reports off** (dead, still showing `on`) holds every step of the second queue: no reading is fresh until all relays of the last step answered. So the second queue waits to the end of the budget, and then whatever is left goes off at once (the accepted answer to Q3 of the plan). A relay gone unavailable holds no longer.
 
 "Gone" is the sensor being off, any time: a reading below `limit − margin` needs no freshness, every reading since the overload began was higher. A reading that still shows the overload counts only fresh. A missing or unknown sensor is an overload still going on (fail-safe).
 
@@ -675,6 +679,7 @@ Translation keys cover:
 
 ### `test_red_zone.py`
 - Real `bestiarium_mode`: a device below its idle power skipped, one without a reading not, the idle power from the options, a slow sensor at 0 W skipped; on a slow meter one device per fresh reading, no longer than 30 s without one
+- A soft overload (DEV-025 part B): at 5300 W the two least important 300 W devices in one step; the next step waits for a reading after both answered
 
 ### `test_consumption.py`
 - Stable power: short spike, steps, level held across changes, run under 30 s; runs from states (0 W, relay off, power drop, unavailable, standby); hourly grouping; eviction; the estimate table

@@ -17,11 +17,12 @@ from .const import CONF_POWER_SENSOR_ENTITY_ID, CONF_SWITCH_ENTITY_ID, ControlSe
 from .helpers import state_watts
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
     from datetime import datetime
 
     from homeassistant.config_entries import ConfigEntry
     from homeassistant.core import HomeAssistant, State
+
+    from .power_memory import PowerMemory
 
 
 def device_watts(hass: HomeAssistant, entry: ConfigEntry) -> float | None:
@@ -42,21 +43,24 @@ def draws_power(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 def to_cover(
+    hass: HomeAssistant,
+    power_memory: PowerMemory,
     candidates: list[tuple[int, ConfigEntry]],
     excess: float,
-    power: Callable[[ConfigEntry], float],
 ) -> list[ConfigEntry]:
     """
     Return the least important candidates whose power covers the excess.
 
-    At least one: an excess the meter no longer shows still asks for a step.
-    Of two with the same priority the one listed first goes first.
+    A device's power is what its own sensor shows, its expected power without
+    a reading. At least one: an excess the meter no longer shows still asks for
+    a step. Of two with the same priority the one listed first goes first.
     """
     picked: list[ConfigEntry] = []
     covered = 0.0
     for _priority, entry in sorted(candidates, key=lambda candidate: candidate[0]):
         picked.append(entry)
-        covered += power(entry)
+        watts = device_watts(hass, entry)
+        covered += watts if watts is not None else power_memory.expected_power(entry)[0]
         if covered >= excess:
             break
     return picked

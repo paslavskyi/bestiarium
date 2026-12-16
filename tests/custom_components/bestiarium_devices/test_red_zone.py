@@ -123,3 +123,48 @@ async def test_red_waits_for_a_reading_no_longer_than_its_hard_limit(
 
     await home.tick(5, step=5)
     assert home.commands(BOILER) == ["turn_off"]
+
+
+async def soft_overload(home: Home, load: str) -> None:
+    """Turn Bestiarium Mode's soft overload on and report the load."""
+    await home.hass.services.async_call(
+        "switch", "turn_on", {"entity_id": "switch.soft_overload"}, blocking=True
+    )
+    home.load(load)
+    await home.hass.async_block_till_done()
+
+
+async def test_at_the_limit_red_turns_off_what_covers_the_excess(home: Home) -> None:
+    """
+    A soft overload of 5300 W: 450 W to free (with the 150 W margin).
+
+    The two least important 300 W devices go in one step, the third stays.
+    """
+    await home.mode("4400")
+    await home.device(SOCKET, 1000, on=True, power="300")
+    await home.device(BOILER, 2000, on=True, power="300")
+    await home.device(KITCHEN, 3000, on=True, power="300")
+    await soft_overload(home, "5300")
+
+    await home.tick(5, step=5)
+
+    assert home.commands(SOCKET) == ["turn_off"]
+    assert home.commands(BOILER) == ["turn_off"]
+    assert home.commands(KITCHEN) == []
+
+
+async def test_after_a_covering_step_red_waits_for_a_reading(home: Home) -> None:
+    """The next step waits for a reading made after both relays answered."""
+    await home.mode("4400")
+    await home.device(SOCKET, 1000, on=True, power="300")
+    await home.device(BOILER, 2000, on=True, power="300")
+    await home.device(KITCHEN, 3000, on=True, power="300")
+    await soft_overload(home, "5300")
+
+    await home.tick(5, step=5)
+    await home.tick(10, step=5)
+    assert home.commands(KITCHEN) == []
+
+    home.load("4500")  # still red: the next step, one device below the limit
+    await home.tick(5, step=5)
+    assert home.commands(KITCHEN) == ["turn_off"]
