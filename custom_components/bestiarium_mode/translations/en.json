@@ -54,7 +54,9 @@
           "ac_overload_recovery_seconds": "Pause before green (s)",
           "ac_zone_hysteresis_percent": "Zone margin (% of the limit)",
           "ac_power_tolerance_seconds": "Power data tolerance (s)",
-          "ac_overload_hold_seconds": "Overload hold (s)"
+          "ac_overload_hold_seconds": "Overload hold (s)",
+          "ac_soft_overload_percent": "Soft overload limit (% of the limit)",
+          "ac_soft_overload_max_seconds": "Longest soft overload (s)"
         },
         "data_description": {
           "ac_power_sensor": "Sensor that measures AC power (W)",
@@ -64,7 +66,9 @@
           "ac_overload_recovery_seconds": "After the load drops below the yellow threshold minus the margin, how long it must stay there before the green zone (and turning devices on) starts",
           "ac_zone_hysteresis_percent": "A zone goes down only when the load is this much below its threshold; up is at once",
           "ac_power_tolerance_seconds": "How long the zone stays as it was when the power sensor gives no data; then the zone is “no data”",
-          "ac_overload_hold_seconds": "After the Trigger overload action a reading below the limit cannot end the overload for this long; each new call counts it again. A reading at the limit or more ends the hold: the power sensor leads the zone again"
+          "ac_overload_hold_seconds": "After the Trigger overload action a reading below the limit cannot end the overload for this long; each new call counts it again. A reading at the limit or more ends the hold: the power sensor leads the zone again. It is also the time Bestiarium Devices has for the second queue of an overload: what it has not turned off by then goes off at once",
+          "ac_soft_overload_percent": "With the Soft overload switch on, a load at the limit or more stays in the red zone, which turns devices off step by step; at this much of the limit it is an overload at once",
+          "ac_soft_overload_max_seconds": "With the Soft overload switch on, a load at the limit or more is an overload once it has lasted this long; it counts again after the load has fallen below the limit minus the margin"
         }
       },
       "add": {
@@ -223,6 +227,11 @@
       },
       "power_load_overload": {
         "name": "Overload"
+      }
+    },
+    "switch": {
+      "soft_overload": {
+        "name": "Soft overload"
       }
     },
     "number": {

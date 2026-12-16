@@ -4,7 +4,8 @@ The power load zone of the home: one zone at a time.
 Up at once; down only below the threshold minus a margin; green only after a
 pause; no data only after a tolerance (docs/concepts/stability.md). An action
 may raise the overload ahead of the meter, which cannot lower it during a hold,
-until it shows the overload itself.
+until it shows the overload itself. With the switch "Soft overload" on, a load
+at the limit or more stays red for a while, below the soft limit (DEV-025).
 """
 
 from __future__ import annotations
@@ -14,8 +15,9 @@ from datetime import timedelta
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
-from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, Platform
 from homeassistant.core import Event, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_call_later, async_track_state_change_event
 from homeassistant.util import dt as dt_util
@@ -25,14 +27,21 @@ from .const import (
     CONF_AC_OVERLOAD_RECOVERY_SECONDS,
     CONF_AC_POWER_TOLERANCE_SECONDS,
     CONF_AC_RED_ZONE_PERCENT,
+    CONF_AC_SOFT_OVERLOAD_MAX_SECONDS,
+    CONF_AC_SOFT_OVERLOAD_PERCENT,
     CONF_AC_YELLOW_ZONE_PERCENT,
+    CONF_SOFT_OVERLOAD,
     DEFAULT_OVERLOAD_RECOVERY_SECONDS,
     DEFAULT_POWER_TOLERANCE_SECONDS,
     DEFAULT_RED_ZONE_PERCENT,
+    DEFAULT_SOFT_OVERLOAD_MAX_SECONDS,
+    DEFAULT_SOFT_OVERLOAD_PERCENT,
     DEFAULT_YELLOW_ZONE_PERCENT,
+    DOMAIN,
     EVENT_LOAD_LIMIT_CHANGED,
     LOGGER,
     SIGNAL_ZONE_CHANGED,
+    SOFT_OVERLOAD_UNIQUE_ID,
 )
 from .contract import load_limits
 
@@ -78,6 +87,8 @@ class ZoneConfig:
     pause_seconds: float
     tolerance_seconds: float
     hold_seconds: float
+    soft_limit_w: float
+    soft_max_seconds: float
 
     @classmethod
     def of(cls, entry: BestiariumModeConfigEntry) -> ZoneConfig:
@@ -105,6 +116,12 @@ class ZoneConfig:
                 CONF_AC_POWER_TOLERANCE_SECONDS, DEFAULT_POWER_TOLERANCE_SECONDS
             ),
             hold_seconds=shared.hold_seconds,
+            soft_limit_w=limit_w
+            * limits.get(CONF_AC_SOFT_OVERLOAD_PERCENT, DEFAULT_SOFT_OVERLOAD_PERCENT)
+            / 100,
+            soft_max_seconds=limits.get(
+                CONF_AC_SOFT_OVERLOAD_MAX_SECONDS, DEFAULT_SOFT_OVERLOAD_MAX_SECONDS
+            ),
         )
 
     def zone_of(self, power: float) -> Zone:
@@ -145,6 +162,9 @@ class ZoneTracker:
         self._repeat_until = dt_util.utc_from_timestamp(0)
         self._cancel_pause: CALLBACK_TYPE | None = None
         self._cancel_tolerance: CALLBACK_TYPE | None = None
+        # The soft overload's episode: its time runs, or it has run out
+        self._cancel_soft: CALLBACK_TYPE | None = None
+        self._soft_expired = False
         self._unsubscribe: list[CALLBACK_TYPE] = []
 
     @callback
@@ -191,6 +211,7 @@ class ZoneTracker:
             self._repeat_until = now + hold
         power = _watts(self._hass.states.get(self.config.power_sensor_id))
         if power is not None and power >= self.config.limit_w:
+            self._set(Zone.OVERLOAD)  # a soft overload, if any, becomes hard
             return
         self._cancel_hold = async_call_later(
             self._hass, hold.total_seconds(), self._on_hold_timer
@@ -200,6 +221,11 @@ class ZoneTracker:
             self._changed()  # the attribute of the overload sensor
         else:
             self._set(Zone.OVERLOAD)
+
+    @callback
+    def async_soft_overload_changed(self) -> None:
+        """Apply the switch "Soft overload"; the hold and the episode go on."""
+        self._update()
 
     @callback
     def _on_power(self, _event: Event) -> None:
@@ -237,7 +263,7 @@ class ZoneTracker:
             self._hold_extended_until = None
             self.awaiting_meter = False
             self._changed()
-        up = config.zone_of(power)
+        up = self._soft_zone(power)
         down = config.zone_of(power + config.margin_w)
         if _LEVEL[up] > _LEVEL[self.zone]:
             self._set(Zone.PAUSE if up is Zone.GREEN else up)
@@ -250,10 +276,84 @@ class ZoneTracker:
             else:
                 self._stop_pause()
 
+    def _soft_zone(self, power: float) -> Zone:
+        """Return the zone a load goes up to: a soft overload is red."""
+        config = self.config
+        if self._episode_open() and power < config.limit_w - config.margin_w:
+            LOGGER.info("Soft overload ended: the load is %s W", power)
+            self._end_episode()
+        up = config.zone_of(power)
+        return Zone.RED if up is Zone.OVERLOAD and self._soft(power) else up
+
+    def _soft(self, power: float) -> bool:
+        """
+        Return whether a load at the limit or more stays red: a soft overload.
+
+        Only below the overload, with the switch on; not at the soft limit,
+        nor once the episode's time has run out.
+        """
+        if self.zone is Zone.OVERLOAD or not self._soft_allowed():
+            return False
+        config = self.config
+        if power >= config.soft_limit_w:
+            LOGGER.warning(
+                "Soft overload: %s W reached its limit %s W; now an overload",
+                power,
+                config.soft_limit_w,
+            )
+            return False
+        if self._soft_expired:
+            LOGGER.warning(
+                "Soft overload lasted %s s; now an overload", config.soft_max_seconds
+            )
+            return False
+        if self._cancel_soft is None:
+            LOGGER.warning(
+                "Soft overload: %s W at the limit %s W; red for at most %s s",
+                power,
+                config.limit_w,
+                config.soft_max_seconds,
+            )
+            self._cancel_soft = async_call_later(
+                self._hass, config.soft_max_seconds, self._on_soft_over
+            )
+        return True
+
+    def _soft_allowed(self) -> bool:
+        """Return whether the switch "Soft overload" is there, enabled and on."""
+        registry = er.async_get(self._hass)
+        entity_id = registry.async_get_entity_id(
+            Platform.SWITCH, DOMAIN, SOFT_OVERLOAD_UNIQUE_ID
+        )
+        entity = registry.async_get(entity_id) if entity_id else None
+        return (
+            entity is not None
+            and not entity.disabled
+            and self._entry.data.get(CONF_SOFT_OVERLOAD, False)
+        )
+
+    def _episode_open(self) -> bool:
+        return self._cancel_soft is not None or self._soft_expired
+
+    def _end_episode(self) -> None:
+        if self._cancel_soft:
+            self._cancel_soft()
+            self._cancel_soft = None
+        self._soft_expired = False
+
+    @callback
+    def _on_soft_over(self, _now: object) -> None:
+        """End the episode's time: a load at the limit or more is an overload."""
+        self._cancel_soft = None
+        self._soft_expired = True
+        self._update()
+
     def _set(self, zone: Zone) -> None:
         if zone is not self.zone:
             if self.zone is Zone.PAUSE:
                 self._stop_pause()
+            if zone is Zone.OVERLOAD:
+                self._end_episode()
             self.zone = zone
             self._changed()
 
@@ -308,6 +408,7 @@ class ZoneTracker:
 
     def _cancel_timers(self) -> None:
         self._stop_pause()
+        self._end_episode()
         if self._cancel_hold:
             self._cancel_hold()
             self._cancel_hold = None

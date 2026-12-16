@@ -7,6 +7,7 @@
 1. **Mode selector** — A `select` entity that lets the user define and choose between named operational modes (e.g. "Eco", "Boost", "Night"). A mode is its name (its description and icon were removed in DEV-008 stage B: nothing read them).
 2. **Power load zone binary sensors** — Four `binary_sensor` entities that implement a traffic-light model over an AC power sensor, indicating the current load zone: Green, Yellow, Red, Overload.
 3. **Power load limit** — A `number` entity holding the current AC load limit (W). It can be changed at runtime (UI or automation); the zones recalculate immediately.
+4. **Soft overload** — A `switch` entity (DEV-025 part B): on, a load at the limit or more stays in the red zone for a while, below a soft limit; see [The soft overload](#the-soft-overload).
 
 The integration is singleton — only one config entry is allowed (unique_id: `"bestiarium_mode"`).
 
@@ -29,6 +30,7 @@ custom_components/bestiarium_mode/
 ├── services.py          # The action trigger_overload
 ├── services.yaml        # Its description
 ├── number.py            # PowerLoadLimitNumber entity (runtime load limit)
+├── switch.py            # SoftOverloadSwitch entity (the soft overload)
 ├── card.py              # Serves the power flow card (stable no-cache URL, extra JS URL)
 ├── frontend/
 │   ├── power-flow-card.js   # The card's element
@@ -43,6 +45,7 @@ tests/custom_components/bestiarium_mode/
 ├── test_binary_sensor.py
 ├── test_zones.py
 ├── test_overload_trigger.py
+├── test_soft_overload.py
 ├── test_number.py
 ├── test_select.py
 └── test_card.py
@@ -57,10 +60,10 @@ tests/frontend/power-flow-model.test.mjs   # node --test: the card's model
 Registered in `__init__.py`:
 
 ```python
-PLATFORMS = [Platform.BINARY_SENSOR, Platform.NUMBER, Platform.SELECT]
+PLATFORMS = [Platform.BINARY_SENSOR, Platform.NUMBER, Platform.SELECT, Platform.SWITCH]
 ```
 
-There is **no config entry update listener**: the load limit entity updates the entry at runtime and must not reload it. The reconfigure flow reloads explicitly with `async_update_reload_and_abort()`. Any future flow that changes the entry must reload explicitly too.
+There is **no config entry update listener**: the load limit entity and the soft overload switch update the entry at runtime and must not reload it. The reconfigure flow reloads explicitly with `async_update_reload_and_abort()`. Any future flow that changes the entry must reload explicitly too.
 
 ---
 
@@ -84,8 +87,11 @@ The config entry stores two top-level keys in `entry.data`:
         "ac_overload_recovery_seconds": int,  # The pause before green, s (default 30, range 1–300)
         "ac_zone_hysteresis_percent": float,  # The margin of going down, % of the limit (default 3, 0–20)
         "ac_power_tolerance_seconds": int,   # No power data longer than this: no data (default 60, 0–600)
-        "ac_overload_hold_seconds": int,     # How long trigger_overload holds the overload, s (default 30, 1–300)
-    }
+        "ac_overload_hold_seconds": int,     # How long trigger_overload holds the overload, s (default 30, 1–300); also the second queue's time
+        "ac_soft_overload_percent": int,     # The soft limit, % of the limit (default 110, 101–200)
+        "ac_soft_overload_max_seconds": int, # The longest soft overload, s (default 30, 1–300)
+    },
+    "soft_overload": bool,               # The switch "Soft overload" (default off); outside ac_load_limits, so the form keeps it
 }
 ```
 
@@ -200,6 +206,7 @@ Rules (the owner's model, DEV-008):
 - **Lost data**: the zone stays as it was for the tolerance, then no data; data back → the zone by the load at once (green through the pause).
 - **A limit change** recalculates by the same rules.
 - **The action `trigger_overload`** raises the overload at once, whatever the zone or the meter; see [below](#the-action-trigger_overload).
+- **The soft overload**: with its switch on, a load at the limit or more goes up to red, not to the overload, for a while; see [below](#the-soft-overload).
 
 | Zone (sensor) | Threshold | Icon |
 |---|---|---|
@@ -224,7 +231,7 @@ red_threshold    = limit_w * red_zone_percent / 100
 
 There is no entry to name: a home has one Mode entry at most. Without one loaded the action raises the error `not_loaded`, without load limits `no_load_limits`.
 
-**The hold** (`ac_overload_hold_seconds`, 30 s, in the load limits form): for this long after a call a reading below the limit cannot lower the zone, because it may not have caught up yet. A repeated call counts the hold again, in the zone it changes nothing. **A meter that shows the limit or more ends the hold**, at the call or during it: its readings can be trusted now, so it leads the zone by the usual rules, and the zone falls as soon as the load does. A call within the hold time of the first one, after the meter ended the hold and the zone fell, raises and holds the zone again, without `awaiting_meter`. During the hold:
+**The hold** (`ac_overload_hold_seconds`, 30 s, in the load limits form): for this long after a call a reading below the limit cannot lower the zone, because it may not have caught up yet. **The same setting is the time Bestiarium Devices has for the second queue of any overload** (DEV-025, [the second queue](bestiarium_devices.md#the-second-queue-of-an-overload)): what it has not turned off by then goes off at once. Raising it lengthens that too: at 90 s a hard overload on the inverter could last up to 90 s, while an inverter may carry its overload for about a minute only. A repeated call counts the hold again, in the zone it changes nothing. **A meter that shows the limit or more ends the hold**, at the call or during it: its readings can be trusted now, so it leads the zone by the usual rules, and the zone falls as soon as the load does. A call within the hold time of the first one, after the meter ended the hold and the zone fell, raises and holds the zone again, without `awaiting_meter`. During the hold:
 
 | What | What it does |
 |---|---|
@@ -241,6 +248,23 @@ There is no entry to name: a home has one Mode entry at most. Without one loaded
 **The log**: one `warning` with the source for a signal and for a repeat that raises the zone again; a repeat during the hold or one that changes no zone only `debug`. No new event: the events tell the integration's decisions, and these are the same; the script knows what it called (and can add `logbook.log` if it should be seen in the logbook).
 
 **Between the integrations**: `awaiting_meter` on the overload sensor is read by the balancer, like `red_threshold`. See [the second queue's rule](bestiarium_devices.md#the-second-queue-of-an-overload).
+
+### The soft overload
+
+DEV-025 part B. The inverter carries more than the limit for a short time; with the grid there is no such need to cut at once. With the switch **"Soft overload"** on (`switch.soft_overload`, config category, off at first), a load at the limit or more is a **soft overload**: the zone goes up to **red**, not to the overload, and the red zone turns devices off step by step (see [the red strategy](bestiarium_devices.md#red-strategy-_execute_red_strategy): at the limit, as many as cover the excess). It becomes an overload:
+
+| When | Then |
+|---|---|
+| The load reaches the soft limit (`ac_soft_overload_percent`, 110 % of the limit, 5500 W at 5000 W) | an overload at once |
+| The episode has lasted `ac_soft_overload_max_seconds` (30 s) | an overload at once if the load is at the limit or more; otherwise at its next reading at the limit or more |
+| The action `trigger_overload` is called while the meter shows the limit or more | an overload at once (no hold: the meter shows it) |
+| The switch is turned off (or disabled) | the zone by the usual rules: at the limit or more an overload at once |
+
+**The episode** starts at the first reading at the limit or more and ends when the load falls below `limit − margin` (4850 W) or the zone becomes an overload. A dip within the margin (4900 W) does not count the time again. An overload is never softened: it goes down by the usual rules, and only a new reading at the limit after that starts a new episode. With the switch off nothing changes from before DEV-025 part B.
+
+**The switch** is a setting the home's automations change (the grid is there or not), so an entity ([settings vs entities](concepts/settings-vs-entities.md)); a native `input_boolean` would need the integration to read the home's own helper. Its value lives in the entry's data (`soft_overload`), outside the load limits, so it survives a restart and the limits form keeps it. Turning it on or off **reloads nothing**: the zone, the hold of `trigger_overload` and the episode go on; only the zone of the current load is decided again. The two numbers are algorithm parameters, in the load limits form.
+
+**The log**: a `warning` when a soft overload starts and when it becomes an overload (the soft limit, or its time); an `info` when the episode ends below the margin. No new event: the zone sensors and the devices' events tell it.
 
 ### Entity Attributes
 
@@ -488,7 +512,7 @@ The `bestiarium_devices` integration reads from `bestiarium_mode`:
 
 - **Mode selection**: Reads the mode select entity (found by unique_id `select`) to get the current operational mode. The devices integration config flow uses `get_bestiarium_modes()` to fetch available mode options and aborts with `"no_bestiarium_mode"` if the mode integration isn't configured.
 - **Power load zones**: Reads the 4 binary sensor entities to determine load zone status for device balancing decisions, and their attributes `red_threshold` and `awaiting_meter`.
-- **Load limits** (DEV-025): the power sensor, the limit, the zones' margin and the overload hold of the entry, through `contract.load_limits(entry)`; the red zone and the overload's second queue read the meter's freshness (`last_reported`) and the excess over the limit.
+- **Load limits** (DEV-025): the power sensor, the limit, the zones' margin and the overload hold of the entry, through `contract.load_limits(entry)`; the red zone and the overload's second queue read the meter's freshness (`last_reported`) and the excess over the limit. Devices does not read the soft overload switch: a soft overload is the red zone, and the red zone covers the excess whenever the meter shows the limit or more.
 
 `contract.py` holds every name Devices reads here: the unique ids, the attributes, the keys of the load limits and their defaults (DR-091f3d3a). `const.py` re-exports them. Devices imports `custom_components.bestiarium_mode.contract` (Mode is in its `dependencies`); Climate keeps its own copies.
 
@@ -510,7 +534,7 @@ Translation keys cover:
 - Config flow steps, menus, field labels, field descriptions
 - Validation errors: `name_required`, `yellow_zone_min`, `red_zone_must_exceed_yellow`, `no_options`
 - Abort reasons: `already_configured`, `reconfigure_successful`
-- Entity names: `Power Load - Green/Yellow/Red`, `Overload`, `Power Load Limit`, `Mode`
+- Entity names: `Power Load - Green/Yellow/Red`, `Overload`, `Power Load Limit`, `Mode`, `Soft overload` (uk «М'яке перевантаження»)
 
 ---
 
@@ -542,6 +566,10 @@ Translation keys cover:
 
 ### `test_migration.py`
 - 1.2: description and icon go, the rest stays
+
+### `test_soft_overload.py`
+- Off at first: the limit is an overload; on: red at the limit, an overload after 30 s, at the soft limit at once; within the margin the time goes on, below it the episode ends; the time run out below the limit; an overload is not softened; the action makes it hard; off during the episode an overload straight from red
+- Condition 1 of the plan's review: the switch reloads nothing (the same tracker, the hold and `awaiting_meter`, the zone) and keeps the episode's time; its value over a reload; a disabled switch is off; no switch without load limits
 
 ---
 
