@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.data_entry_flow import FlowResultType, InvalidData
 
 import custom_components.bestiarium_devices as devices
 from custom_components.bestiarium_devices.const import (
@@ -85,6 +85,31 @@ async def test_options_flow_keeps_the_other_options(home: Home) -> None:
     assert entry.options[CONF_ESTIMATED_POWER] == 300
     assert ControlSettings.of(entry) == ControlSettings(attempts=1, defer_minutes=5)
     assert isinstance(entry.options["attempts"], int)
+
+
+async def test_the_idle_power_is_an_advanced_setting(home: Home) -> None:
+    """Scenario 9: 10 W unless the form says otherwise; 0-500 W."""
+    await home.mode("1000")
+    entry = await home.device(COMMODE, 5200)
+    assert ControlSettings.of(entry).idle_power_w == 10
+    flows = home.hass.config_entries.options
+    advanced = {
+        "default_response_seconds": 15,
+        "response_margin": 1.5,
+        "red_max_wait_seconds": 30,
+    }
+
+    result = await flows.async_init(entry.entry_id)
+    with pytest.raises(InvalidData):
+        await flows.async_configure(
+            result["flow_id"], {"advanced": {**advanced, "idle_power_w": 501}}
+        )
+    result = await flows.async_configure(
+        result["flow_id"], {"advanced": {**advanced, "idle_power_w": 50}}
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert ControlSettings.of(entry).idle_power_w == 50
 
 
 async def test_settings_apply_without_reload(home: Home) -> None:

@@ -30,8 +30,8 @@ from custom_components.bestiarium_devices.const import (
     ISSUE_NO_MODE_SELECT,
     LOAD_PRIORITY_ALWAYS_ON,
     LOAD_PRIORITY_OFF,
-    MODE_SELECT_UNIQUE_ID,
 )
+from custom_components.bestiarium_mode.contract import MODE_SELECT_UNIQUE_ID
 
 from .conftest import FakeRelays
 

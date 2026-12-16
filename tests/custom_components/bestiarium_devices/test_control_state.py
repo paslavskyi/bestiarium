@@ -164,6 +164,8 @@ async def test_slow_device_gets_its_response_time(home: Home) -> None:
     await home.tick(5, step=5)
     await home.tick(12)
     home.set(DEAD, STATE_OFF)
+    await home.tick(1)
+    home.load("4400")  # the meter shows the load after the reply
     await home.tick(10, step=5)
 
     assert home.commands(DEAD) == ["turn_off"]

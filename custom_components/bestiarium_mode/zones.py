@@ -21,25 +21,20 @@ from homeassistant.helpers.event import async_call_later, async_track_state_chan
 from homeassistant.util import dt as dt_util
 
 from .const import (
-    CONF_AC_LOAD_LIMIT_W,
     CONF_AC_LOAD_LIMITS,
-    CONF_AC_OVERLOAD_HOLD_SECONDS,
     CONF_AC_OVERLOAD_RECOVERY_SECONDS,
-    CONF_AC_POWER_SENSOR,
     CONF_AC_POWER_TOLERANCE_SECONDS,
     CONF_AC_RED_ZONE_PERCENT,
     CONF_AC_YELLOW_ZONE_PERCENT,
-    CONF_AC_ZONE_HYSTERESIS_PERCENT,
-    DEFAULT_OVERLOAD_HOLD_SECONDS,
     DEFAULT_OVERLOAD_RECOVERY_SECONDS,
     DEFAULT_POWER_TOLERANCE_SECONDS,
     DEFAULT_RED_ZONE_PERCENT,
     DEFAULT_YELLOW_ZONE_PERCENT,
-    DEFAULT_ZONE_HYSTERESIS_PERCENT,
     EVENT_LOAD_LIMIT_CHANGED,
     LOGGER,
     SIGNAL_ZONE_CHANGED,
 )
+from .contract import load_limits
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -87,10 +82,14 @@ class ZoneConfig:
     @classmethod
     def of(cls, entry: BestiariumModeConfigEntry) -> ZoneConfig:
         """Read the AC load limits of the entry, with the defaults."""
+        shared = load_limits(entry)
+        if shared is None:
+            msg = "no AC load limits"
+            raise ValueError(msg)
         limits: dict[str, Any] = entry.data[CONF_AC_LOAD_LIMITS]
-        limit_w = limits[CONF_AC_LOAD_LIMIT_W]
+        limit_w = shared.limit_w
         return cls(
-            power_sensor_id=limits[CONF_AC_POWER_SENSOR],
+            power_sensor_id=shared.power_sensor,
             yellow_threshold=limit_w
             * limits.get(CONF_AC_YELLOW_ZONE_PERCENT, DEFAULT_YELLOW_ZONE_PERCENT)
             / 100,
@@ -98,20 +97,14 @@ class ZoneConfig:
             * limits.get(CONF_AC_RED_ZONE_PERCENT, DEFAULT_RED_ZONE_PERCENT)
             / 100,
             limit_w=limit_w,
-            margin_w=limit_w
-            * limits.get(
-                CONF_AC_ZONE_HYSTERESIS_PERCENT, DEFAULT_ZONE_HYSTERESIS_PERCENT
-            )
-            / 100,
+            margin_w=shared.margin_w,
             pause_seconds=limits.get(
                 CONF_AC_OVERLOAD_RECOVERY_SECONDS, DEFAULT_OVERLOAD_RECOVERY_SECONDS
             ),
             tolerance_seconds=limits.get(
                 CONF_AC_POWER_TOLERANCE_SECONDS, DEFAULT_POWER_TOLERANCE_SECONDS
             ),
-            hold_seconds=limits.get(
-                CONF_AC_OVERLOAD_HOLD_SECONDS, DEFAULT_OVERLOAD_HOLD_SECONDS
-            ),
+            hold_seconds=shared.hold_seconds,
         )
 
     def zone_of(self, power: float) -> Zone:

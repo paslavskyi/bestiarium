@@ -7,7 +7,8 @@ from typing import TYPE_CHECKING, Any
 from homeassistant.components.binary_sensor import BinarySensorEntity
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
-from .const import ATTR_AWAITING_METER, SIGNAL_ZONE_CHANGED
+from .const import SIGNAL_ZONE_CHANGED
+from .contract import ATTR_AWAITING_METER, ATTR_RED_THRESHOLD, ZONE_SENSOR_UNIQUE_ID
 from .zones import Zone, ZoneTracker
 
 if TYPE_CHECKING:
@@ -52,7 +53,7 @@ class PowerLoadBinarySensor(BinarySensorEntity):
         self._tracker = tracker
         self._entry = entry
         self._zone = zone
-        self._attr_unique_id = f"power_load_{zone}"
+        self._attr_unique_id = ZONE_SENSOR_UNIQUE_ID.format(zone=zone)
         self._attr_translation_key = f"power_load_{zone}"
         self._attr_suggested_object_id = f"power_load_{zone}"
         self._attr_icon = ZONE_ICONS[zone]
@@ -76,7 +77,7 @@ class PowerLoadBinarySensor(BinarySensorEntity):
         the limit entity's, the other thresholds are configuration.
         """
         if self._zone is Zone.RED:
-            return {"red_threshold": self._tracker.config.red_threshold}
+            return {ATTR_RED_THRESHOLD: self._tracker.config.red_threshold}
         if self._zone is Zone.OVERLOAD and self._tracker.awaiting_meter:
             return {ATTR_AWAITING_METER: True}
         return None

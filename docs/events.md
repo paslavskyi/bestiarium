@@ -116,7 +116,7 @@ action:
 
 ### `bestiarium_devices_overload_first_queue`
 
-**When**: Overload strategy completes first-queue shutdown (high-priority devices turned off). The action `bestiarium_mode.trigger_overload` starts the same shutdown, with these same events and no field to tell it: `overload_cleared` is then always `false`, and the next event (`second_queue` or `cleared`) may come up to the overload hold later, by [the second queue's rule](bestiarium_devices.md#the-second-queue-of-an-overload).
+**When**: Overload strategy completes first-queue shutdown (high-priority devices turned off), at once, before any step of the second queue. Every overload with a first queue then ends with exactly one more event: `_second_queue` or `_cleared`. The action `bestiarium_mode.trigger_overload` starts the same shutdown, with these same events and no field to tell it: `overload_cleared` is then always `false`, and the next event (`second_queue` or `cleared`) may come up to the overload hold later, by [the second queue's rule](bestiarium_devices.md#the-second-queue-of-an-overload).
 
 | Field                | Type    | Description                              |
 |----------------------|---------|------------------------------------------|
@@ -147,14 +147,14 @@ action:
 
 ### `bestiarium_devices_overload_second_queue`
 
-**When**: Overload strategy completes second-queue shutdown (all remaining devices turned off).
+**When**: Once, when the overload's decision is over and the second queue turned off at least one device (DEV-025): after its steps, once the overload sensor is off, or at the end of the overload hold (30 s from the first queue), when whatever was left went off. The second queue goes step by step on fresh meter readings, least important first, as many as cover the excess (see [the second queue](bestiarium_devices.md#the-second-queue-of-an-overload)), so it may turn off only some of its devices.
 
 | Field               | Type | Description                    |
 |---------------------|------|--------------------------------|
-| `first_queue_count` | int  | Number of devices in first queue |
-| `second_queue_count`| int  | Number of devices in second queue |
-| `device_ids`        | list | Device registry IDs            |
-| `device_names`      | list | Human-readable device names   |
+| `first_queue_count` | int  | Number of devices turned off in the first queue |
+| `second_queue_count`| int  | Number of devices the second queue **turned off** (since DEV-025: not the whole queue) |
+| `device_ids`        | list | Device registry IDs of the devices the second queue turned off |
+| `device_names`      | list | Their human-readable names     |
 
 **Example automation** — Critical alert:
 
@@ -165,15 +165,15 @@ trigger:
 action:
   - service: notify.mobile_app
     data:
-      title: "Critical: All devices shut down"
-      message: "Overload second queue executed"
+      title: "Critical: overload shutdown"
+      message: "Second queue turned off: {{ trigger.event.data.device_names | join(', ') }}"
 ```
 
 ---
 
 ### `bestiarium_devices_overload_cleared`
 
-**When**: Overload sensor goes OFF after first-queue shutdown; second queue is skipped.
+**When**: The overload has gone and the second queue turned off nothing: right after the first queue (`first_queue`), or later, once the overload sensor goes off before any step of the second queue (`wait_period`: not before 5 s from the first queue, on a meter reading; up to the overload hold).
 
 | Field               | Type   | Description                              |
 |---------------------|--------|------------------------------------------|

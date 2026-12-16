@@ -37,7 +37,9 @@ custom_components/bestiarium_devices/
 ├── helpers.py           # Priority resolution, validation, utility functions
 ├── balancer.py          # BalancingCoordinator — lifecycle, periodic jobs, the mode
 ├── zones.py             # ActiveZone, ZoneWatcher — the zone sensors and the zone they show
-├── strategies.py        # Strategies — green, red, overload, mode, "Allowed"
+├── strategies.py        # Strategies — green, red, mode, "Allowed"; the relay commands
+├── overload.py          # OverloadShutdown — the two queues of an overload
+├── shedding.py          # ShedStep, draws_power, to_cover — a step of shedding load
 ├── consumption.py       # Runs, stable power, memory eviction, estimate (no HA imports)
 ├── power_memory.py      # PowerMemory (Store), live run tracking, recorder import
 ├── entity.py            # BestiariumDeviceEntity — placement shared by all entities
@@ -53,6 +55,9 @@ tests/custom_components/bestiarium_devices/
 ├── test_config_flow.py
 ├── test_helpers.py
 ├── test_balancer.py
+├── test_overload.py
+├── test_overload_trigger.py
+├── test_red_zone.py
 ├── test_consumption.py
 ├── test_headroom.py
 ├── test_logbook.py
@@ -164,12 +169,14 @@ Options hold runtime state set by the family, not configuration. No migration wa
 
 `bestiarium_mode` entities are found in the entity registry by platform `bestiarium_mode` + `unique_id`, never by `entity_id`: entity_ids come from entity names (a fresh install names the overload sensor `binary_sensor.overload`) and users can rename them.
 
-| Constant | Value |
+| Name (`bestiarium_mode/contract.py`) | Value |
 |---|---|
 | `MODE_SELECT_UNIQUE_ID` | `"select"` |
 | `ZONE_SENSOR_UNIQUE_ID` | `"power_load_{zone}"` (`green`, `yellow`, `red`, `overload`) |
+| `ATTR_RED_THRESHOLD`, `ATTR_AWAITING_METER` | the zone sensors' attributes Devices reads |
+| `load_limits(entry)` | the power sensor, limit, margin and overload hold of the Mode entry, with their defaults |
 
-These unique_ids are a contract with `bestiarium_mode`; the end-to-end tests run against the real `bestiarium_mode` entities.
+Devices imports these from `custom_components.bestiarium_mode.contract` (DEV-025, DR-091f3d3a): one place for the names both sides use; Mode is in Devices' `dependencies`. Climate keeps its own copies. The end-to-end tests run against the real `bestiarium_mode` entities.
 
 ### Timing Constants
 
@@ -177,8 +184,8 @@ These unique_ids are a contract with `bestiarium_mode`; the end-to-end tests run
 |---|---|---|
 | `GREEN_INTERVAL_SECONDS` | `60` | Green strategy periodic interval |
 | `RED_INTERVAL_SECONDS` | `5` | Red strategy periodic interval |
-| `OVERLOAD_WAIT_SECONDS` | `5` | Pause between first and second overload queue |
-| `OVERLOAD_METER_POLL_SECONDS` | `1` | How often the shutdown looks whether the overload still awaits the meter |
+| `OVERLOAD_WAIT_SECONDS` | `5` | The second queue's first step comes no sooner |
+| `OVERLOAD_METER_POLL_SECONDS` | `1` | How often the shutdown looks at the overload sensor and the meter |
 
 ### Hard-coded parameters and why (DEC-013)
 
@@ -196,7 +203,7 @@ own tuning is in its options (`ControlSettings`).
 | `STEP_JITTER_SECONDS` | 1 s | tolerance of the timers | technical |
 | `GREEN_INTERVAL_SECONDS` | 60 s | the green strategy's step | a global parameter of the protection; Devices has no global entry (each entry is a device), and Climate follows it |
 | `RED_INTERVAL_SECONDS` | 5 s | the red strategy's step, the repeat of the mode's turn-offs | the same; it decides how fast the home sheds its load |
-| `OVERLOAD_WAIT_SECONDS` | 5 s | the wait between the overload queues | the same |
+| `OVERLOAD_WAIT_SECONDS` | 5 s | the second queue's first step comes no sooner | the same |
 | `SAVE_DELAY_SECONDS` | 10 s | the delay of a write of the stores | technical |
 | `UNSTABLE_WINDOW` | 1 h | the window of an "unstable connection" | the option is named "dropouts per hour": the window is part of it |
 
@@ -411,30 +418,41 @@ Checked only where the balancer turns a device on by itself: the green strategy 
 
 - **Trigger**: Periodic, every 5 seconds. Also runs once immediately on entering red zone.
 - **First**: every ON device whose priority in the current mode is `0` (off by mode, someone turned it on) gets its turn-off **at once**, in the same step, and the mode's duty: it is repeated after the red zone too, and out of attempts it is "Does not turn off by mode"; the queue goes on at the next step
-- **Action**: Turn OFF the **lowest-priority ON device** (one device per cycle)
-- **Skips**: Devices already OFF, devices with priority `9999` (ALWAYS_ON), deferred devices
+- **Action**: Turn OFF the **lowest-priority ON device that draws power** (one device per cycle)
+- **Skips**: Devices already OFF, devices with priority `9999` (ALWAYS_ON), deferred devices, and devices that draw nothing (DEV-025): a device whose own power sensor shows less than its `idle_power_w` (10 W) frees nothing when turned off. A device whose sensor shows no number (unavailable, missing) is taken to draw. A device just turned on may still show 0 W on a slow sensor: it is skipped as idle and the next one goes, which frees power as well (accepted)
 - **Sorting**: Candidates sorted by priority ascending
 - **Waiting**: while a device of the queue may still answer its turn-off command (its response time, at most `red_max_wait_seconds` for the whole series), the red strategy turns off no other device. Then it defers that device and turns off the next one in the same step. Devices off by mode do not hold the queue
+- **Fresh reading** (DEV-025): once the device it turned off has answered, the next step waits for a reading of the grid meter made after that answer (the meter state's `last_reported`: a reading with the same value counts). A reading made before it does not yet see what was turned off (RISK-037). The wait is no longer than `red_max_wait_seconds` from the command. The pace stays the 5 s step: on a meter that reports every 15 s the next device goes on the first step after its reading
 
 #### The second queue of an overload
 
-After the first queue the shutdown waits 5 s and asks the overload sensor whether the overload has gone. An overload raised by the action `trigger_overload` of `bestiarium_mode` is held there against a meter that has not shown it, so the answer could only be "no": while the sensor has `awaiting_meter`, the shutdown waits on (it looks every second). The owner's rule (DEV-017):
+The second queue goes step by step (DEV-025, `overload.py`). The shutdown looks every second, from the first queue:
+
+1. Not before 5 s.
+2. The overload sensor is off: the overload has gone, the rest stays on.
+3. The sensor has `awaiting_meter` (an overload the action `trigger_overload` of `bestiarium_mode` holds against a meter that has not shown it): it waits (DEV-017).
+4. A **fresh reading**, made after every relay of the last step answered `off` (or went unavailable), takes a **step**: the second-queue devices whose relay is on and that draw power (as the red zone, `idle_power_w`), least important first, as many as cover `load − limit + margin`, at least one. A device's power is its own sensor's reading, or its expected power without one; if that was too little, the next fresh reading takes another step. ALWAYS_ON devices are not protected here: 9999 puts them last.
+5. Otherwise it waits.
+6. At the end of the hold (`ac_overload_hold_seconds` of the Mode entry, 30 s, counted in the shutdown's own seconds) whatever is left of the second queue goes off, with no look at the relays: a meter that never showed the overload gone, a relay that never answered.
+
+"Gone" is the sensor being off, any time: a reading below `limit − margin` needs no freshness, every reading since the overload began was higher. A reading that still shows the overload counts only fresh. A missing or unknown sensor is an overload still going on (fail-safe).
+
+The DEV-017 rows after DEV-025:
 
 | Situation | When the second queue is decided |
 |---|---|
-| No action called | after 5 s, as always |
-| The meter is at the limit or more when the signal comes | after 5 s, with no hold: if the load has fallen below the margin by then, `cleared`, as without the signal |
-| The meter shows the limit or more during the hold | at once, not before 5 s from the start of the shutdown; the hold is over, so a load that has fallen by then gives `cleared` |
-| The meter stays below the limit to the end of the hold | at the end of the hold |
-| A repeated signal during the hold | at the end of the hold counted from the **first** call; the zone is still held on by the repeat, so the overload has not gone and the second queue goes |
-| A repeated signal after the meter ended the hold and the load fell, within the first call's hold time | no later than it would be without the repeat: the zone is raised and held, with no `awaiting_meter`, so the overload has not gone and the second queue goes |
-| No power data | at the end of the hold; the sensor is unavailable (or the zone waits for the tolerance), the overload has not gone and the second queue goes |
-
-"Gone" is the sensor being off: at the end of the hold a load below the limit but within the zone's margin keeps the overload on, and the second queue goes.
+| No action called | not before 5 s, on the first fresh reading; without one, at the end of the 30 s hold. The design's change (§6.4 p. 1) |
+| The meter is at the limit or more when the signal comes | no hold; then as without the signal: a reading below `limit − margin` gives `cleared`, otherwise steps on fresh readings |
+| The meter shows the limit or more during the hold | the hold is over, `awaiting_meter` gone; not before 5 s, on the first fresh reading |
+| The meter stays below the limit to the end of the hold | at the end of the hold, by the meter |
+| A repeated signal during the hold | `awaiting_meter` to the end of the first call's hold; the repeat keeps the zone on, so at the end whatever is left goes off |
+| A repeated signal after the meter ended the hold and the load fell | the zone is raised without `awaiting_meter`: steps at once, one device per fresh reading (the minimum of one), the rest at the end; no later than without the repeat |
+| No power data | no fresh readings: at the end of the hold whatever is left goes off |
+| One shutdown at a time | unchanged |
 
 One shutdown at a time: an overload that comes back while one runs (the meter's overload ended and a signal raised it, or the meter flapped within the 5 s) starts no other; before DEV-017 two ran side by side, with doubled events.
 
-Green, red and "Allowed" fire their `device_turned_on/off` event from one place (`_fire_switched`, payload `DeviceSwitchedData`); the strategies, overload and mode application send relay commands through `_async_command`, which logs a command HA refused (`HomeAssistantError`) and goes on with the other devices. Overload and mode application send their command to deferred devices too, without waiting or counting attempts.
+Green, red and "Allowed" fire their `device_turned_on/off` event from one place (`_fire_switched`, payload `DeviceSwitchedData`); the strategies, overload and mode application send relay commands through `Strategies.async_command`, which logs a command HA refused (`HomeAssistantError`) and goes on with the other devices. Overload and mode application send their command to deferred devices too, without waiting or counting attempts.
 
 #### Turning Devices On: `balancer_may_turn_on(entry)`
 
@@ -461,17 +479,17 @@ Both fire `bestiarium_devices_device_turned_off` / `_turned_on` with `strategy: 
 
 - **No action** — yellow is a waiting/warning state. No periodic job runs.
 
-#### Overload Strategy (`_execute_overload_strategy`)
+#### Overload Strategy (`OverloadShutdown.async_run`)
 
 - **Trigger**: Immediately when overload zone activates (no periodic job)
 - **Action**: **Two-step emergency shutdown**:
-  1. Turn off all devices with `overload_first_queue=True` (first queue)
-  2. Check if the overload has cleared
-  3. If not cleared: wait `OVERLOAD_WAIT_SECONDS` (5s), check again
-  4. If still not cleared: turn off all remaining devices (second queue)
+  1. Turn off all devices with `overload_first_queue=True` (first queue); `bestiarium_devices_overload_first_queue` at once
+  2. The overload sensor already off: `_cleared` (`first_queue`)
+  3. Otherwise the second queue step by step, see [The second queue of an overload](#the-second-queue-of-an-overload)
+  4. At the end one event: `_second_queue` with the devices the second queue turned off, if it turned off any (after its steps, or at the end of the hold); otherwise `_cleared` (`wait_period`)
 - **Fail-safe**: inside this sequence the overload counts as cleared **only if the overload sensor reports `off`** (`ZoneWatcher.overload_cleared`). A missing, `unknown` or `unavailable` sensor state means the overload may still be going on, so the second queue is shut down too — turning off more is safer than overloading the supply. Active zone detection outside the sequence is unchanged.
 - **Backward compat**: If no devices have `overload_first_queue=True`, turns off ALL devices immediately (no two-step, no wait)
-- **Ignores** priority — all devices are turned off including ALWAYS_ON
+- **Priority**: the second queue goes by it, least important first; ALWAYS_ON devices go too, last. The red zone, by contrast, never touches them
 
 ### Zone Change Behavior
 
@@ -569,6 +587,7 @@ Algorithm parameters, in the entry's options ([settings vs entities](concepts/se
 | `default_response_seconds` | 15 | 1–120 | advanced |
 | `response_margin` | 1.5 | 1–5 | advanced |
 | `red_max_wait_seconds` | 30 | 5–120 | advanced |
+| `idle_power_w` | 10 | 0–500 W | advanced: below it the device draws nothing, the red zone and the second queue skip it |
 
 ---
 
@@ -643,10 +662,19 @@ Translation keys cover:
 - **Green strategy**: highest priority device turns on, already-on skipped, OFF priority skipped, ALWAYS_ON turns on
 - **Red strategy**: lowest priority turns off, already-off skipped, ALWAYS_ON skipped
 - **Overload strategy**: all devices off including ALWAYS_ON, contrast with red (ALWAYS_ON)
-- **Two-step overload**: first then second after wait, cleared after first queue skips second, cleared during wait skips second, all in first queue, no first queue devices turns off all immediately, mixed queues with persistent overload
+- **Two-step overload** (mocked relays and meter: the hold's end decides): first then second, cleared after first queue skips second, cleared during wait skips second, all in first queue, no first queue devices turns off all immediately, mixed queues with persistent overload
 - **Overload fail-safe**: overload sensor missing / `unknown` / `unavailable` after the first queue or during the wait → second queue still runs
 - **bestiarium_mode entities by unique_id** (real `bestiarium_mode`): fresh install (`binary_sensor.overload`) runs the emergency shutdown, renamed red sensor still runs the red strategy, renaming the active zone sensor keeps the zone, renamed mode select drives priorities, no AC load limits → inactive + notification
 - **Zone transitions**: green 60s periodic job, red 5s periodic job, zone change stops old/starts new job, overload executes immediately
+
+### `test_overload.py`
+- The second queue on a meter model (base load plus the devices whose relays are on), reporting every 1 s or 15 s: the first queue enough (`cleared` on the reading after it); a silent meter (the rest at 30 s); the least important device that covers the excess, 0 W skipped; two devices in one step; another step while a reading still shows the overload; an air conditioner at 5 W not cut, the running one in its turn, ALWAYS_ON last; a slow sensor at 0 W skipped; `_first_queue` before any step; freshness: an unchanged reading counts, a reading before the relay's answer does not, a relay that never answers holds to the end of the hold, a relay gone unavailable holds no longer
+
+### `test_overload_trigger.py`
+- The DEV-017 rows with the real `bestiarium_mode` on a virtual clock: the meter reports every second, the relays answer at once
+
+### `test_red_zone.py`
+- Real `bestiarium_mode`: a device below its idle power skipped, one without a reading not, the idle power from the options, a slow sensor at 0 W skipped; on a slow meter one device per fresh reading, no longer than 30 s without one
 
 ### `test_consumption.py`
 - Stable power: short spike, steps, level held across changes, run under 30 s; runs from states (0 W, relay off, power drop, unavailable, standby); hourly grouping; eviction; the estimate table
@@ -667,7 +695,7 @@ Translation keys cover:
 - Five entries set up as at HA start (power memory read from disk meanwhile): one command per step; also after a zone change, a reload, adding and removing a device; a mode is applied once
 
 ### `test_control_options.py` / `test_control_memory.py`
-- Defaults for entries without options; the options flow keeps "Allowed" and estimated power; settings apply without a reload; translations of states, events and settings. Response memory: longest of the last 10, kept in the Store, forgotten on removal
+- Defaults for entries without options; the options flow keeps "Allowed" and estimated power; `idle_power_w` in the advanced section (10 W, at most 500 W); settings apply without a reload; translations of states, events and settings. Response memory: longest of the last 10, kept in the Store, forgotten on removal
 
 ---
 

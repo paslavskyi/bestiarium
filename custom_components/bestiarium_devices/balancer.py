@@ -16,17 +16,19 @@ from homeassistant.helpers.event import (
 )
 from homeassistant.helpers.start import async_at_started
 
+from custom_components.bestiarium_mode.contract import MODE_SELECT_UNIQUE_ID
+
 from .const import (
     DOMAIN,
     GREEN_INTERVAL_SECONDS,
     ISSUE_NO_LOAD_ZONES,
     ISSUE_NO_MODE_SELECT,
     LOGGER,
-    MODE_SELECT_UNIQUE_ID,
     RED_INTERVAL_SECONDS,
 )
 from .control import DeviceControl, ResponseMemory, async_get_response_memory
 from .helpers import get_mode_state, mode_entity_id
+from .overload import OverloadShutdown
 from .power_memory import async_get_power_memory
 from .strategies import Strategies
 from .zones import ActiveZone, ZoneWatcher
@@ -71,6 +73,7 @@ class BalancingCoordinator:
         self._zones = ZoneWatcher(hass, self._on_zone_changed)
         self._response_memory: ResponseMemory  # loaded by async_start
         self._strategies: Strategies  # made by async_start
+        self._overload: OverloadShutdown  # made by async_start
 
         # The control state of each device, by entry_id
         self._controls: dict[str, DeviceControl] = {}
@@ -94,11 +97,10 @@ class BalancingCoordinator:
         LOGGER.debug("Starting BalancingCoordinator")
         self._running = True
         self._response_memory = await async_get_response_memory(self._hass)
-        self._strategies = Strategies(
-            self._hass,
-            self._controls,
-            await async_get_power_memory(self._hass),
-            self._zones.overload_cleared,
+        power_memory = await async_get_power_memory(self._hass)
+        self._strategies = Strategies(self._hass, self._controls, power_memory)
+        self._overload = OverloadShutdown(
+            self._hass, self._strategies, power_memory, self._zones
         )
 
         # The zone sensors may come later: when the AC load limits are set
@@ -189,7 +191,7 @@ class BalancingCoordinator:
         # Note: For initial overload, we still execute immediately as it's emergency
         if self._active_zone == ActiveZone.OVERLOAD:
             # Even on startup, overload is an emergency - execute immediately
-            self._hass.async_create_task(self._strategies.async_overload())
+            self._hass.async_create_task(self._overload.async_run())
         else:
             # Start periodic job (will wait for interval before first execution)
             self._start_periodic_job(self._active_zone)
@@ -357,7 +359,7 @@ class BalancingCoordinator:
         # Handle overload immediately (no periodic job)
         if new_zone == ActiveZone.OVERLOAD:
             self._stop_periodic_job()
-            await self._strategies.async_overload()
+            await self._overload.async_run()
             return
 
         # Start the appropriate periodic job for the zone

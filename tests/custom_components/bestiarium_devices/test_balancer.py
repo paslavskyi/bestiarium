@@ -43,12 +43,12 @@ from custom_components.bestiarium_devices.const import (
     ISSUE_NO_LOAD_ZONES,
     LOAD_PRIORITY_ALWAYS_ON,
     LOAD_PRIORITY_OFF,
-    MODE_SELECT_UNIQUE_ID,
     RED_INTERVAL_SECONDS,
 )
 from custom_components.bestiarium_devices.helpers import get_current_priority
+from custom_components.bestiarium_mode.contract import MODE_SELECT_UNIQUE_ID
 
-from .conftest import device_strategies, started_coordinator
+from .conftest import device_overload, started_coordinator
 from .mode_entities import (
     AC_LOAD_LIMITS,
     BESTIARIUM_MODE_SELECT_ENTITY_ID,
@@ -576,7 +576,7 @@ class TestOverloadStrategy:
                 "homeassistant.core.ServiceRegistry.async_call",
                 new_callable=AsyncMock,
             ) as mock_call:
-                await coordinator._strategies.async_overload()  # noqa: SLF001
+                await coordinator._overload.async_run()  # noqa: SLF001
                 turn_off_calls = [
                     c for c in mock_call.call_args_list if c[0][1] == "turn_off"
                 ]
@@ -624,7 +624,7 @@ class TestOverloadStrategy:
                 assert len(turn_off_after_red) == 0
 
                 mock_call.reset_mock()
-                await coordinator._strategies.async_overload()  # noqa: SLF001
+                await coordinator._overload.async_run()  # noqa: SLF001
                 turn_off_after_overload = [
                     c for c in mock_call.call_args_list if c[0][1] == "turn_off"
                 ]
@@ -678,7 +678,7 @@ class TestOverloadTwoStepStrategy:
         try:
             with (
                 patch(
-                    "custom_components.bestiarium_devices.strategies.asyncio.sleep",
+                    "custom_components.bestiarium_devices.overload.asyncio.sleep",
                     new_callable=AsyncMock,
                 ),
                 patch(
@@ -686,7 +686,7 @@ class TestOverloadTwoStepStrategy:
                     new_callable=AsyncMock,
                 ) as mock_call,
             ):
-                await coordinator._strategies.async_overload()  # noqa: SLF001
+                await coordinator._overload.async_run()  # noqa: SLF001
             turn_off_calls = [
                 c for c in mock_call.call_args_list if c[0][1] == "turn_off"
             ]
@@ -747,7 +747,7 @@ class TestOverloadTwoStepStrategy:
                 "homeassistant.core.ServiceRegistry.async_call",
                 mock_call,
             ):
-                await coordinator._strategies.async_overload()  # noqa: SLF001
+                await coordinator._overload.async_run()  # noqa: SLF001
             turn_off_calls = [
                 c for c in mock_call.call_args_list if c[0][1] == "turn_off"
             ]
@@ -798,7 +798,7 @@ class TestOverloadTwoStepStrategy:
         try:
             with (
                 patch(
-                    "custom_components.bestiarium_devices.strategies.asyncio.sleep",
+                    "custom_components.bestiarium_devices.overload.asyncio.sleep",
                     side_effect=clear_overload_after_sleep,
                 ),
                 patch(
@@ -806,7 +806,7 @@ class TestOverloadTwoStepStrategy:
                     new_callable=AsyncMock,
                 ) as mock_call,
             ):
-                await coordinator._strategies.async_overload()  # noqa: SLF001
+                await coordinator._overload.async_run()  # noqa: SLF001
                 turn_off_calls = [
                     c for c in mock_call.call_args_list if c[0][1] == "turn_off"
                 ]
@@ -854,7 +854,7 @@ class TestOverloadTwoStepStrategy:
         try:
             with (
                 patch(
-                    "custom_components.bestiarium_devices.strategies.asyncio.sleep",
+                    "custom_components.bestiarium_devices.overload.asyncio.sleep",
                     new_callable=AsyncMock,
                 ),
                 patch(
@@ -862,7 +862,7 @@ class TestOverloadTwoStepStrategy:
                     new_callable=AsyncMock,
                 ) as mock_call,
             ):
-                await coordinator._strategies.async_overload()  # noqa: SLF001
+                await coordinator._overload.async_run()  # noqa: SLF001
                 turn_off_calls = [
                     c for c in mock_call.call_args_list if c[0][1] == "turn_off"
                 ]
@@ -912,7 +912,7 @@ class TestOverloadTwoStepStrategy:
             sleep_mock = AsyncMock()
             with (
                 patch(
-                    "custom_components.bestiarium_devices.strategies.asyncio.sleep",
+                    "custom_components.bestiarium_devices.overload.asyncio.sleep",
                     sleep_mock,
                 ),
                 patch(
@@ -920,7 +920,7 @@ class TestOverloadTwoStepStrategy:
                     new_callable=AsyncMock,
                 ) as mock_call,
             ):
-                await coordinator._strategies.async_overload()  # noqa: SLF001
+                await coordinator._overload.async_run()  # noqa: SLF001
                 turn_off_calls = [
                     c for c in mock_call.call_args_list if c[0][1] == "turn_off"
                 ]
@@ -973,7 +973,7 @@ class TestOverloadTwoStepStrategy:
         try:
             with (
                 patch(
-                    "custom_components.bestiarium_devices.strategies.asyncio.sleep",
+                    "custom_components.bestiarium_devices.overload.asyncio.sleep",
                     new_callable=AsyncMock,
                 ),
                 patch(
@@ -981,7 +981,7 @@ class TestOverloadTwoStepStrategy:
                     new_callable=AsyncMock,
                 ) as mock_call,
             ):
-                await coordinator._strategies.async_overload()  # noqa: SLF001
+                await coordinator._overload.async_run()  # noqa: SLF001
                 turn_off_calls = [
                     c for c in mock_call.call_args_list if c[0][1] == "turn_off"
                 ]
@@ -1335,12 +1335,12 @@ class TestEventFiring:
                     hass.states.async_set(BINARY_SENSOR_OVERLOAD, STATE_OFF)
                     await hass.async_block_till_done()
 
-        strategies = await device_strategies(hass)
+        overload = await device_overload(hass)
         with patch(
             "homeassistant.core.ServiceRegistry.async_call",
             AsyncMock(side_effect=clear_overload_on_first_turn_off),
         ):
-            await strategies.async_overload()
+            await overload.async_run()
         await hass.async_block_till_done()
 
         first_queue_events = [
@@ -1403,10 +1403,10 @@ class TestEventFiring:
 
         hass.bus.async_listen(EVENT_OVERLOAD_SECOND_QUEUE, record)
 
-        strategies = await device_strategies(hass)
+        overload = await device_overload(hass)
         with (
             patch(
-                "custom_components.bestiarium_devices.strategies.asyncio.sleep",
+                "custom_components.bestiarium_devices.overload.asyncio.sleep",
                 new_callable=AsyncMock,
             ),
             patch(
@@ -1414,7 +1414,7 @@ class TestEventFiring:
                 new_callable=AsyncMock,
             ),
         ):
-            await strategies.async_overload()
+            await overload.async_run()
         await hass.async_block_till_done()
 
         second_queue_events = [
@@ -1750,7 +1750,7 @@ class TestModeEntitiesByUniqueId:
         coordinator = await started_coordinator(hass)
         try:
             with patch(
-                "custom_components.bestiarium_devices.strategies.asyncio.sleep",
+                "custom_components.bestiarium_devices.overload.asyncio.sleep",
                 new_callable=AsyncMock,
             ):
                 hass.states.async_set(POWER_SENSOR, "5200")
@@ -1945,10 +1945,10 @@ class TestOverloadFailSafe:
             if lost == "during_wait":
                 lose_overload_sensor()
 
-        strategies = await device_strategies(hass)
+        overload = await device_overload(hass)
         with (
             patch(
-                "custom_components.bestiarium_devices.strategies.asyncio.sleep",
+                "custom_components.bestiarium_devices.overload.asyncio.sleep",
                 side_effect=on_wait,
             ),
             patch(
@@ -1956,7 +1956,7 @@ class TestOverloadFailSafe:
                 AsyncMock(side_effect=on_service_call),
             ) as mock_call,
         ):
-            await strategies.async_overload()
+            await overload.async_run()
         await hass.async_block_till_done()
 
         turned_off = [c[0][2]["entity_id"] for c in mock_call.call_args_list]

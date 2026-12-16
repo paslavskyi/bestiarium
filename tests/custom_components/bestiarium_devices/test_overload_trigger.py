@@ -2,7 +2,8 @@
 The second queue of an overload the action raised (FR-031): the owner's rule.
 
 The real zones of bestiarium_mode and the real balancer, on a virtual clock: the
-shutdown's own waits move the clock, so its events are seen at their second.
+shutdown's own waits move the clock, so its events are seen at their second. The
+meter reports every second, unchanged or not, and the relays answer at once.
 """
 
 # ruff: noqa: S101
@@ -14,13 +15,9 @@ from unittest.mock import patch
 
 import pytest
 from freezegun.api import FrozenDateTimeFactory
-from homeassistant.const import STATE_ON, STATE_UNAVAILABLE
-from homeassistant.core import Event, HomeAssistant, callback
-from pytest_homeassistant.common import (
-    MockConfigEntry,
-    async_fire_time_changed,
-    async_mock_service,
-)
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE
+from homeassistant.core import Event, HomeAssistant, ServiceCall, callback
+from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 
 from custom_components.bestiarium_devices.const import (
     CONF_DEFAULT_PRIORITY,
@@ -68,10 +65,16 @@ class Home:
             await self._settle()  # the events of this second are told at it
             self.second += 1
             self.freezer.tick(timedelta(seconds=1))
+            self._report_meter()
             if step := self.script.pop(self.second, None):
                 step()
             async_fire_time_changed(self.hass)
         await self._settle()
+
+    def _report_meter(self) -> None:
+        """Report the meter's reading again, as a meter polled every second does."""
+        if meter := self.hass.states.get(POWER):
+            self.hass.states.async_set(POWER, meter.state, meter.attributes)
 
     @staticmethod
     async def _settle() -> None:
@@ -140,14 +143,18 @@ async def home(
             },
         ).add_to_hass(hass)
         hass.states.async_set(f"switch.{name}", STATE_ON)
-    calls = async_mock_service(hass, "switch", "turn_off")
+
+    async def turn_off(call: ServiceCall) -> None:
+        the_home.turned_off.append(call.data["entity_id"])
+        hass.states.async_set(call.data["entity_id"], STATE_OFF)
+
+    hass.services.async_register("switch", "turn_off", turn_off)
     coordinator = await started_coordinator(hass)
     await hass.async_block_till_done()
 
     @callback
     def seen(event: Event) -> None:
         the_home.events.append((event.event_type, the_home.second))
-        the_home.turned_off = [call.data["entity_id"] for call in calls]
 
     for event_type in (
         EVENT_OVERLOAD_FIRST_QUEUE,
@@ -156,7 +163,7 @@ async def home(
     ):
         hass.bus.async_listen(event_type, seen)
     with patch(
-        "custom_components.bestiarium_devices.strategies.asyncio.sleep", the_home.sleep
+        "custom_components.bestiarium_devices.overload.asyncio.sleep", the_home.sleep
     ):
         yield the_home
     await coordinator.async_stop()
